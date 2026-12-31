@@ -144,6 +144,51 @@ public class LogActivity extends Activity {
             sb.append(clipTail(tailFile(ef, 8000), 4000));
             if (!sb.toString().endsWith("\n")) sb.append("\n");
         }
+        // 各服务启动/存活情况：sup 守护会把每个服务的退出码写进自己的日志（exited N），
+        // 139=段错误、127=找不到文件、126=不可执行，一眼能看出哪个服务在闪退
+        File sdir = new File(getFilesDir(), "fnos/rootfs/var/log/fnpocket");
+        if (sdir.isDirectory()) {
+            File[] logs = sdir.listFiles();
+            StringBuilder crashing = new StringBuilder();
+            StringBuilder alive = new StringBuilder();
+            if (logs != null) {
+                java.util.Arrays.sort(logs, (a, b) -> a.getName().compareTo(b.getName()));
+                for (File lf : logs) {
+                    if (!lf.isFile() || !lf.getName().endsWith(".log")) continue;
+                    String nm = lf.getName().substring(0, lf.getName().length() - 4);
+                    if (nm.equals("boot") || nm.equals("trim") || nm.equals("triminit")
+                            || nm.equals("volume")) continue;
+                    String tail = tailFile(lf, 6000);
+                    int idx = tail.lastIndexOf("] exited ");
+                    if (idx >= 0) {
+                        int code = 0;
+                        try {
+                            String rest = tail.substring(idx + 9).trim();
+                            int sp = rest.indexOf(' ');
+                            code = Integer.parseInt(sp > 0 ? rest.substring(0, sp) : rest);
+                        } catch (Exception ignored) {
+                        }
+                        if (code != 0) {
+                            crashing.append("  ").append(nm).append(" exited ").append(code).append("\n");
+                            sb.append("\n==== 服务 ").append(nm).append("（最近一次异常退出，日志末尾） ====\n");
+                            sb.append(clipTail(tail, 1800));
+                            if (!sb.toString().endsWith("\n")) sb.append("\n");
+                        } else {
+                            alive.append("  ").append(nm).append(" ok\n");
+                        }
+                    } else {
+                        alive.append("  ").append(nm).append(" 未见退出记录\n");
+                    }
+                }
+            }
+            sb.append("\n==== 容器服务状态汇总 ====\n");
+            sb.append(crashing.length() > 0 ? crashing.toString() : "  无异常退出\n");
+            sb.append(alive);
+        }
+        // 端口与 HTTP 探测：5666 元数据桥、5665 nginx、5432 postgres 是否在监听，能否真的应答
+        sb.append("\n==== 端口与 HTTP 探测 ====\n");
+        sb.append(probePort(5666)).append("\n").append(probePort(5665)).append("\n").append(probePort(5432)).append("\n");
+        sb.append(probeHttp(5666)).append("\n").append(probeHttp(5665)).append("\n");
         // 进程状态：能直接看出主栈 / PostgreSQL 是活着还是已经退出
         sb.append("\n==== 容器进程 ====\n");
         File rm = new File(getFilesDir(), "fnos/rootfs/.fnpocket-runtime-ver");
@@ -189,6 +234,60 @@ public class LogActivity extends Activity {
             startActivity(chooser);
         } catch (Exception e) {
             Toast.makeText(this, path != null ? "已导出到 " + path : "分享失败", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** 本机端口是否有进程在监听（读 /proc/net/tcp 与 tcp6，十六进制端口号） */
+    private String probePort(int port) {
+        String hex = String.format("%04X", port);
+        StringBuilder found = new StringBuilder();
+        for (String f : new String[]{"/proc/net/tcp", "/proc/net/tcp6"}) {
+            File p = new File(f);
+            if (!p.isFile()) continue;
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(p), "UTF-8"))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    String[] c = line.trim().split("\\s+");
+                    if (c.length < 4) continue;
+                    String[] la = c[1].split(":");
+                    if (la.length == 2 && la[1].equalsIgnoreCase(hex) && c[3].equals("0A")) {
+                        if (found.length() > 0) found.append(", ");
+                        found.append(f.contains("tcp6") ? "tcp6" : "tcp4");
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return "端口 " + port + "：" + (found.length() > 0 ? "监听中（" + found + "）" : "无监听");
+    }
+
+    /** 直接向本机端口发一次 HTTP 请求，返回状态码与响应开头，确认服务真的能应答 */
+    private String probeHttp(int port) {
+        java.net.HttpURLConnection conn = null;
+        try {
+            java.net.URL u = new java.net.URL("http://127.0.0.1:" + port + "/");
+            conn = (java.net.HttpURLConnection) u.openConnection();
+            conn.setConnectTimeout(1500);
+            conn.setReadTimeout(2000);
+            conn.setInstanceFollowRedirects(false);
+            conn.setRequestProperty("User-Agent", "FnPocket-probe");
+            int code = conn.getResponseCode();
+            java.io.InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+            String body = "";
+            if (in != null) {
+                byte[] buf = new byte[512];
+                int n = in.read(buf);
+                if (n > 0) body = new String(buf, 0, n, "UTF-8").replaceAll("\\s+", " ");
+                in.close();
+            }
+            if (body.length() > 120) body = body.substring(0, 120) + "…";
+            return "HTTP 127.0.0.1:" + port + " → " + code + " " + body;
+        } catch (Exception e) {
+            return "HTTP 127.0.0.1:" + port + " → 失败：" + e.getClass().getSimpleName()
+                    + (e.getMessage() == null ? "" : " " + e.getMessage());
+        } finally {
+            if (conn != null) conn.disconnect();
         }
     }
 
