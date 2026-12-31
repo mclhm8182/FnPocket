@@ -135,6 +135,17 @@ public class LogActivity extends Activity {
         }
         // 进程状态：能直接看出主栈 / PostgreSQL 是活着还是已经退出
         sb.append("\n==== 容器进程 ====\n");
+        File rm = new File(getFilesDir(), "fnos/rootfs/.fnpocket-runtime-ver");
+        String rv = "无";
+        if (rm.isFile()) {
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(rm), "UTF-8"))) {
+                String line = br.readLine();
+                if (line != null) rv = line.trim();
+            } catch (Exception ignored) {
+            }
+        }
+        sb.append("运行时资源版本=").append(rv).append("（当前 APK ").append(BuildConfig.VERSION_CODE).append("）\n");
         for (String n : new String[]{"init", "postgres"}) {
             File pf = new File(getFilesDir(), "fnos/logs/" + n + ".pid");
             int pid = LocalBuilder.readPid(pf);

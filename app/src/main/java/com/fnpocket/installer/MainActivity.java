@@ -650,6 +650,8 @@ public class MainActivity extends Activity {
             DeviceInfo d = DeviceProbe.probe(this);
             Manifest m = Manifest.loadBundled(this);
             FnLog.i(this, "设备自检：" + d.model + " / " + d.abi + " / Android " + d.androidRelease);
+            // 覆盖升级后把 rootfs 里的兼容层/守护脚本同步到当前版本，避免旧兼容层继续生效
+            if (LocalBuilder.isBuilt(this)) LocalBuilder.syncRuntime(this);
             ui.post(() -> {
                 device = d;
                 manifest = m;

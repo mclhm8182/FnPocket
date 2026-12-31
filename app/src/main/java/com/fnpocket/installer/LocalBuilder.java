@@ -232,24 +232,16 @@ final class LocalBuilder {
      * volumes.json 卷声明、fnos_bridge 存储元数据桥（nginx 让出 5666 后对外服务）。
      */
     private static void deployRuntime(Context ctx, File rootfs) throws Exception {
-        File lib = new File(rootfs, "usr/lib");
-        if (!lib.isDirectory() && !lib.mkdirs()) throw new Exception("rootfs 缺少 usr/lib");
-        copyAsset(ctx, "fnpocket/libfnpocket-compat.so", new File(lib, "libfnpocket-compat.so"));
-        copyAsset(ctx, "fnpocket/perm_access.so", new File(lib, "perm_access.so"));
-        copyAsset(ctx, "fnpocket/volume_semantics.so", new File(lib, "volume_semantics.so"));
-
-        // 虚拟存储卷声明 + 元数据桥（Python 包，放 usr/local/lib/fnpocket/fnos_bridge）
+        // 卷声明：名称/挂载点/固定 UUID + 用户在安装前选定的容量上限（默认 8 GB）。
+        // 已存在时保留原文件，避免覆盖用户在设置里改过的容量。
         File container = new File(rootfs, "usr/local/lib/fnos-container");
         if (!container.isDirectory()) container.mkdirs();
-        // 卷声明：名称/挂载点/固定 UUID + 用户在安装前选定的容量上限（默认 8 GB）
-        writeText(new File(container, "volumes.json"),
-                "[{\"name\":\"存储空间1\",\"mount\":\"/vol1\","
-                        + "\"uuid\":\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\","
-                        + "\"quotaGb\":" + Prefs.storeGb(ctx) + "}]");
-        File bridge = new File(rootfs, "usr/local/lib/fnpocket/fnos_bridge");
-        if (!bridge.isDirectory() && !bridge.mkdirs()) throw new Exception("无法创建 fnos_bridge 目录");
-        for (String f : ctx.getAssets().list("fnpocket/fnos_bridge")) {
-            copyAsset(ctx, "fnpocket/fnos_bridge/" + f, new File(bridge, f));
+        File volumes = new File(container, "volumes.json");
+        if (!volumes.isFile()) {
+            writeText(volumes,
+                    "[{\"name\":\"存储空间1\",\"mount\":\"/vol1\","
+                            + "\"uuid\":\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\","
+                            + "\"quotaGb\":" + Prefs.storeGb(ctx) + "}]");
         }
 
         // 安装阶段就预置默认存储空间 1 的卷目录（rootfs 私有目录，占用手机内部存储空间），
@@ -262,6 +254,59 @@ final class LocalBuilder {
         File phoneDir = new File(volRoot, "手机存储");
         if (!phoneDir.isDirectory()) phoneDir.mkdirs();
 
+        applyRuntime(ctx, rootfs);
+        writeText(new File(rootfs, RUNTIME_MARK), String.valueOf(BuildConfig.VERSION_CODE));
+    }
+
+    /** 运行时资源的版本标记：记录已经部署进 rootfs 的兼容层/守护脚本属于哪个安装包版本 */
+    private static final String RUNTIME_MARK = ".fnpocket-runtime-ver";
+
+    /**
+     * 覆盖安装新版本 APK 时 rootfs 会被保留，但里面的兼容层、守护脚本、元数据桥还是旧版本的，
+     * 导致新版本改的 C 兼容层根本没生效（v0.5.6 装上后 postgres 仍报 shmget ENOSYS 就是这个原因）。
+     * 每次启动容器前对照版本标记，不一致就把这些随 APK 下发的小部件重新铺一遍。
+     */
+    static void syncRuntime(Context ctx, File rootfs) {
+        try {
+            if (!rootfs.isDirectory()) return;
+            File mark = new File(rootfs, RUNTIME_MARK);
+            String want = String.valueOf(BuildConfig.VERSION_CODE);
+            String have = null;
+            if (mark.isFile()) {
+                try (java.io.BufferedReader br = new java.io.BufferedReader(
+                        new java.io.InputStreamReader(new java.io.FileInputStream(mark), "UTF-8"))) {
+                    have = br.readLine();
+                } catch (Exception ignored) {
+                }
+            }
+            if (have != null && want.equals(have.trim())) return;
+            applyRuntime(ctx, rootfs);
+            writeText(mark, want);
+            FnLog.i(ctx, "已把容器运行时资源同步到当前版本（兼容层 / 服务守护 / 元数据桥）");
+        } catch (Exception e) {
+            FnLog.w(ctx, "同步运行时资源失败：" + e.getMessage());
+        }
+    }
+
+    static void syncRuntime(Context ctx) {
+        syncRuntime(ctx, rootfsDir(ctx));
+    }
+
+    /** 把随 APK 下发、需要放进 rootfs 的文件铺好（幂等，可反复执行） */
+    private static void applyRuntime(Context ctx, File rootfs) throws Exception {
+        File lib = new File(rootfs, "usr/lib");
+        if (!lib.isDirectory() && !lib.mkdirs()) throw new Exception("rootfs 缺少 usr/lib");
+        copyAsset(ctx, "fnpocket/libfnpocket-compat.so", new File(lib, "libfnpocket-compat.so"));
+        copyAsset(ctx, "fnpocket/perm_access.so", new File(lib, "perm_access.so"));
+        copyAsset(ctx, "fnpocket/volume_semantics.so", new File(lib, "volume_semantics.so"));
+
+        // 元数据桥（Python 包，放 usr/local/lib/fnpocket/fnos_bridge）
+        File bridge = new File(rootfs, "usr/local/lib/fnpocket/fnos_bridge");
+        if (!bridge.isDirectory() && !bridge.mkdirs()) throw new Exception("无法创建 fnos_bridge 目录");
+        for (String f : ctx.getAssets().list("fnpocket/fnos_bridge")) {
+            copyAsset(ctx, "fnpocket/fnos_bridge/" + f, new File(bridge, f));
+        }
+
         File sbin = new File(rootfs, "usr/local/sbin");
         if (!sbin.isDirectory()) sbin.mkdirs();
         copyAsset(ctx, "fnpocket/fake_nm.py", new File(sbin, "fake_nm.py"));
@@ -269,15 +314,19 @@ final class LocalBuilder {
         copyAsset(ctx, "fnpocket/fnpocket-init.sh", init);
         init.setExecutable(true, false);
 
-        File tmpTar = new File(rootfs, "tmp/fnpocket-pydbus.tar");
-        copyAsset(ctx, "fnpocket/pydbus.tar", tmpTar);
-        String r = rootfs.getAbsolutePath();
-        Shell.Result res = Shell.sh("tar -xf '" + tmpTar.getAbsolutePath() + "' -C '" + r + "' 2>&1");
-        tmpTar.delete();
-        if (!res.ok()) throw new Exception("部署 python3-dbus 失败：" + res.output);
+        // pydbus 体积较大，只在缺失时解压一次
+        if (!new File(rootfs, "usr/lib/python3/dist-packages/dbus").isDirectory()) {
+            File tmpTar = new File(rootfs, "tmp/fnpocket-pydbus.tar");
+            copyAsset(ctx, "fnpocket/pydbus.tar", tmpTar);
+            String r = rootfs.getAbsolutePath();
+            Shell.Result res = Shell.sh("tar -xf '" + tmpTar.getAbsolutePath() + "' -C '" + r + "' 2>&1");
+            tmpTar.delete();
+            if (!res.ok()) throw new Exception("部署 python3-dbus 失败：" + res.output);
+        }
 
         File runPg = new File(rootfs, "run/postgresql");
         if (!runPg.isDirectory()) runPg.mkdirs();
+        String r = rootfs.getAbsolutePath();
         // postgres 以 105:116 运行，需要独占 SSL 私钥；真机上无法改属主，交给 PRoot 假身份映射
         Shell.sh("chmod 600 '" + r + "/etc/ssl/private/ssl-cert-snakeoil.key' 2>/dev/null; "
                 + "chown -R 105:116 '" + r + "/var/lib/postgresql' '" + runPg.getAbsolutePath() + "' 2>/dev/null; "
@@ -286,11 +335,22 @@ final class LocalBuilder {
 
     private static void copyAsset(Context ctx, String name, File out) throws Exception {
         if (out.getParentFile() != null) out.getParentFile().mkdirs();
+        // 先写临时文件再改名替换：旧 inode 上可能还映射着正在运行的进程（兼容层 .so），直接截断会让它崩溃
+        File tmp = new File(out.getAbsolutePath() + ".new");
         try (InputStream in = ctx.getAssets().open(name);
-             OutputStream os = new FileOutputStream(out, false)) {
+             OutputStream os = new FileOutputStream(tmp, false)) {
             byte[] buf = new byte[16384];
             int n;
             while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+        }
+        if (!tmp.renameTo(out)) {
+            try (InputStream in = ctx.getAssets().open(name);
+                 OutputStream os = new FileOutputStream(out, false)) {
+                byte[] buf = new byte[16384];
+                int n;
+                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
+            }
+            tmp.delete();
         }
         out.setReadable(true, false);
     }
@@ -361,6 +421,7 @@ final class LocalBuilder {
                 + "export PROOT_LOADER=\"$BIN/libproot_loader.so\"\n"
                 + "export PROOT_TMP_DIR=\"$APP/fnos/tmp\"\n"
                 + "export PROOT_NO_SECCOMP=1\n"
+                + "export TZ=Asia/Shanghai\n"
                 + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
                 // 上次运行残留的共享内存文件（Android 无 SysV IPC，由兼容层用 /tmp 文件模拟）先清掉，避免旧段被当成仍在使用的段
                 + "rm -rf \"$ROOTFS/tmp/.fnpocket-shm\" 2>/dev/null\n"
@@ -458,6 +519,7 @@ final class LocalBuilder {
         } catch (Exception e) {
             FnLog.w(ctx, "重写启动脚本失败：" + e.getMessage());
         }
+        syncRuntime(ctx, rootfsDir(ctx));
         syncDns(ctx);
         Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
         if (!r.ok()) {
@@ -479,6 +541,7 @@ final class LocalBuilder {
                 writeStartScript(ctx, m, new File(ctx.getFilesDir(), "fnos"), rootfsDir(ctx));
             } catch (Exception ignore) {
             }
+            syncRuntime(ctx, rootfsDir(ctx));
             syncDns(ctx);
             Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
             if (!r.ok()) {
@@ -558,28 +621,51 @@ final class LocalBuilder {
         }
     }
 
-    /** 取容器最近一次启动失败的关键行（init.log / postgres.log 末尾），用于界面提示，不用翻整份日志 */
+    /**
+     * 取容器最近一次启动失败的关键行，用于界面提示，不用翻整份日志。
+     * 优先取最后一条 FATAL/ERROR/PANIC（并带上紧跟的 DETAIL），
+     * 找不到时取最后一条非空行，但跳过 “database system is shut down” 这种关机收尾，
+     * 否则界面只会显示这句没有信息量的结尾。
+     */
     static String lastContainerError(Context ctx) {
-        String[] names = {"init.log", "postgres.log"};
+        String[] names = {"postgres.log", "init.log"};
         File dir = new File(ctx.getFilesDir(), "fnos/logs");
         for (String n : names) {
             File f = new File(dir, n);
             if (!f.isFile() || f.length() == 0) continue;
             try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
-                long start = Math.max(0, raf.length() - 2048);
+                long start = Math.max(0, raf.length() - 4096);
                 byte[] buf = new byte[(int) (raf.length() - start)];
                 raf.seek(start);
                 raf.readFully(buf);
                 String[] lines = new String(buf, "UTF-8").split("\n");
                 for (int i = lines.length - 1; i >= 0; i--) {
                     String t = lines[i].trim();
-                    if (t.isEmpty()) continue;
-                    return t.length() > 180 ? t.substring(0, 180) + "…" : t;
+                    if (t.contains("FATAL:") || t.contains("ERROR:") || t.contains("PANIC:")
+                            || t.contains("Permission denied") || t.contains("Function not implemented")) {
+                        StringBuilder sb = new StringBuilder(shorten(t));
+                        if (i + 1 < lines.length) {
+                            String nx = lines[i + 1].trim();
+                            if (nx.startsWith("DETAIL:") || nx.startsWith("HINT:")) {
+                                sb.append("\n").append(shorten(nx));
+                            }
+                        }
+                        return sb.toString();
+                    }
+                }
+                for (int i = lines.length - 1; i >= 0; i--) {
+                    String t = lines[i].trim();
+                    if (t.isEmpty() || t.contains("database system is shut down")) continue;
+                    return shorten(t);
                 }
             } catch (Exception ignored) {
             }
         }
         return "";
+    }
+
+    private static String shorten(String t) {
+        return t.length() > 180 ? t.substring(0, 180) + "…" : t;
     }
 
     /** 等待容器内 WebUI（对外 5666 的 fnos_bridge）开始接受连接；返回是否在超时前就绪 */

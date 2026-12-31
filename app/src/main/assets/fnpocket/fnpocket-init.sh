@@ -30,11 +30,12 @@ export FNOS_VOLUME_ALLOW_UNMOUNTED=1
 export LD_PRELOAD="/usr/lib/perm_access.so:/usr/lib/volume_semantics.so:/usr/lib/libfnpocket-compat.so"
 
 # 登记存储空间 1 到 fnOS 的 PostgreSQL（mount 表 + user_storage 授权）
+PGOK=0
 for i in $(seq 1 120); do
-  [ -S /var/run/postgresql/.s.PGSQL.5432 ] && su -s /bin/sh postgres -c "/usr/lib/postgresql/15/bin/pg_isready -q" && break
+  if [ -S /var/run/postgresql/.s.PGSQL.5432 ] && su -s /bin/sh postgres -c "/usr/lib/postgresql/15/bin/pg_isready -q"; then PGOK=1; break; fi
   sleep 0.5
 done
-log "pg ready"
+if [ "$PGOK" = 1 ]; then log "pg ready"; else log "postgres 未就绪：等待 60 秒超时（数据库没起来，登录会失败）"; fi
 cat > /tmp/fnpocket-vol.sql <<'SQL'
 INSERT INTO public.mount (id, uuid, comment)
 SELECT 1, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', '存储空间1'
