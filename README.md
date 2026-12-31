@@ -6,7 +6,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 打开之后是什么体验
 
-1. 安装 `FnPocket-v0.5.1.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储、电量、运行环境），折叠成一行结果，点开每条都写明「要求」和「当前」，用 ✓ 通过 / ! 提醒 / ✕ 不通过 标出。
+1. 安装 `FnPocket-v0.5.2.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储、电量、运行环境），折叠成一行结果，点开每条都写明「要求」和「当前」，用 ✓ 通过 / ! 提醒 / ✕ 不通过 标出。
 2. 在「飞牛账户」填用户名（默认 `admin`）和密码，密码默认已随机生成 12 位；首次进入会先过 fnOS 初始化向导（设备名、管理员、密码、协议），这些都由 App 按预设自动填好并提交，之后落到登录页自动填入。
 3. 「存储空间」会读出手机当前可用空间，用滑动条选预留上限（默认 8 GB，从 4 GB 起按 4/8/16/32 GB 排列；手机空间更大时档位自动扩展到 64 / 128 / 256 / 512 GB，超出手机可用空间的档位置灰不可选，刻度文字与滑块停靠点一一对准）；安装时即建好 `vol1/1000` 目录并写入配额，进系统就是现成的「存储空间 1」。
 4. 在「运行权限」把各项点成绿色：通知权限、后台保活（前台服务 + 唤醒锁）、电池优化不限制、手机存储共享（Android 11+ 给「所有文件访问」权限），锁屏后容器不掉线，手机相册/下载也挂进飞牛。
@@ -32,7 +32,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 设备要求与适配目标
 
-最低门槛：**arm64-v8a、Android 8.0（API 26）、内存 ≥ 3 GiB、可用存储 ≥ 16 GiB**（= 系统镜像 2 GiB + 解压约 6 GiB + 默认 8 GiB 预留配额；拖动滑块选 4/16/32 GB 时门槛随之变为 12/24/40 GiB，设备检查会按当前所选配额实时判定）。首个验证目标是红米 Note 5（`whyred`，骁龙 636，aarch64 + 主线内核 7.2），目标是按"通用 rootfs + 分层适配"逐步覆盖大部分 arm64 安卓机。
+最低门槛：**arm64-v8a、Android 8.0（API 26）、内存 ≥ 3 GiB、可用存储 ≥ 8 GiB**（= 仍需下载的系统镜像 2 GiB + 解压约 6 GiB；已下载可复用旧包时只需 6 GiB）。再加所选预留配额后是推荐值（默认 8 GB 配额 → 建议 16 GiB），放不下时只给 `!` 提醒、不阻断安装；物理空间不够才判 `✕`。首个验证目标是红米 Note 5（`whyred`，骁龙 636，aarch64 + 主线内核 7.2），目标是按"通用 rootfs + 分层适配"逐步覆盖大部分 arm64 安卓机。
 
 **免 Root 的实现**：APK 内置 [PRoot](https://proot-me.github.io/) 用户态运行时（约 390 KB），用 `ptrace` 在普通 App 进程里模拟 `chroot`、`mount --bind` 与 UID 0，同时改写 fnOS 网关配置（`network_gateway_setting.conf`）让 nginx 听 5665，对外 5666 由存储元数据桥监听并转发，避开 App 无权绑定的 80/443。这与 iDroid 用 `seccomp` 在用户态扮演 XNU、Droidmony 用运行时接管 Linux 系统调用属于同一类机制：不碰系统分区、不解锁 BL、不需要 Root 或 Shizuku，卸载 App 即清理。
 
@@ -100,7 +100,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 FnPocket/
 ├── app/                  # 安卓端向导式一键安装器（Gradle，无第三方依赖）
 │   └── src/main/assets/  # manifest.json、devices.json、fnpocket/（兼容层、服务守护、假 NM、存储桥）
-├── releases/             # 签名 APK：FnPocket-v0.5.1.apk
+├── releases/             # 签名 APK：FnPocket-v0.5.2.apk
 ├── scripts/              # 可选高级路径：原生分区刷入与设备检测
 ├── devices/              # 机型配置（whyred / alioth）
 ├── docs/                 # App 说明、适配指南、路线图、图标候选

@@ -655,10 +655,23 @@ public class MainActivity extends Activity {
                 manifest = m;
                 renderChecks(d.checks);
                 updateCheckSummary();
+                updateStoreNote();
                 done = LocalBuilder.isBuilt(this);
                 refreshDone();
             });
         }).start();
+    }
+
+    /** 存储空间卡片脚注：提示是否检测到可复用的旧系统包 */
+    private void updateStoreNote() {
+        if (storeNote == null || device == null) return;
+        long pkg = DeviceProbe.reusablePackageBytes(this, device, manifest);
+        String base = "滑动选择，默认 8 GB；空间更大的手机自动提供 64 / 128 / 256 GB 等档位，灰色档位超出当前可用空间";
+        storeNote.setText(pkg > 0
+                ? String.format(java.util.Locale.US,
+                        "已检测到之前下载的系统包（%.1f GiB），安装时直接复用、不会重新下载。%s",
+                        pkg / 1073741824.0, base)
+                : base);
     }
 
     private void updateCheckSummary() {
@@ -673,10 +686,11 @@ public class MainActivity extends Activity {
                 + (warn > 0 ? "，" + warn + " 项提醒（不影响安装）" : "") + " · 点击查看");
     }
 
-    /** 滑动条改了预留配额后，重新按“镜像 + 解压 + 预留”评估可用存储是否达标 */
+    /** 滑动条改了预留配额后，重新按“需下载镜像 + 解压 + 预留配额”评估可用存储 */
     private void refreshStorageCheck() {
         if (device == null) return;
-        DeviceInfo.Check sc = DeviceProbe.storageCheck(device.availableBytes, Prefs.storeGb(this));
+        long pkgNeed = DeviceProbe.reusablePackageBytes(this, device, manifest);
+        DeviceInfo.Check sc = DeviceProbe.storageCheck(device.availableBytes, Prefs.storeGb(this), pkgNeed);
         boolean replaced = false;
         for (int i = 0; i < device.checks.size(); i++) {
             if ("可用存储".equals(device.checks.get(i).title)) {

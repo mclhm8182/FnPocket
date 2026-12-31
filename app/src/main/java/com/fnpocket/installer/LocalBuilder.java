@@ -120,6 +120,49 @@ final class LocalBuilder {
         return "fnOS " + m.fnosVersion + " 已就绪。" + startResult;
     }
 
+    /** 查找已下载且大小吻合的系统包（公共 Download/FnPocket 优先，其次旧版 v0.4.x 的私有缓存） */
+    static File findDownloadedPackage(Context ctx, Manifest.Component c) {
+        File[] dirs = {packageDir(ctx), new File(ctx.getFilesDir(), "fnos/cache")};
+        for (File dir : dirs) {
+            if (dir == null || !dir.isDirectory()) continue;
+            File f = new File(dir, c.id + ".bin");
+            if (f.isFile() && f.length() > 0 && (c.size <= 0 || f.length() == c.size)) return f;
+        }
+        return null;
+    }
+
+    /** 上次解包没跑完（没有 .fnpocket-rootfs-ok 标记）的 rootfs 是残骸：既不能启动也会被重装清掉，直接删掉释放空间。返回释放的字节数 */
+    static long cleanStaleRootfs(Context ctx) {
+        File rootfs = rootfsDir(ctx);
+        if (!rootfs.isDirectory()) return 0;
+        if (new File(rootfs, ".fnpocket-rootfs-ok").isFile()) return 0;
+        long bytes = dirSize(rootfs);
+        cleanTree(ctx, rootfs);
+        rootfs.mkdirs();
+        return bytes;
+    }
+
+    private static long dirSize(File dir) {
+        final long[] total = {0};
+        try {
+            java.nio.file.Files.walkFileTree(dir.toPath(), new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                @Override
+                public java.nio.file.FileVisitResult visitFile(java.nio.file.Path file,
+                        java.nio.file.attribute.BasicFileAttributes attrs) {
+                    if (attrs.isRegularFile()) total[0] += attrs.size();
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult visitFileFailed(java.nio.file.Path file, java.io.IOException exc) {
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (Exception ignored) {
+        }
+        return total[0];
+    }
+
     /** 递归删除目录（不跟随符号链接，避免 rootfs 里的绝对链接把删除带出目录外） */
     private static void cleanTree(Context ctx, File dir) {
         try {

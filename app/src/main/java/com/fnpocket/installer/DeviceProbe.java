@@ -9,6 +9,7 @@ import android.os.StatFs;
 
 import java.io.BufferedReader;
 import java.io.InputStreamReader;
+import java.io.File;
 import java.net.NetworkInterface;
 import java.util.Enumeration;
 
@@ -30,6 +31,17 @@ final class DeviceProbe {
             am.getMemoryInfo(mi);
             d.totalRamBytes = mi.totalMem;
         }
+        // 上次安装（如旧版 toybox tar 中途失败）留下的半截 rootfs 没有完成标记，不能启动也不会被复用，
+        // 留着只会白占几 GiB 并让设备检查误判空间不足；量可用空间前先把它清掉。
+        try {
+            long freed = LocalBuilder.cleanStaleRootfs(ctx);
+            if (freed > 0) {
+                FnLog.i(ctx, String.format(java.util.Locale.US,
+                        "已清理上次未完成的解包残留，释放 %.1f GiB", freed / 1073741824.0));
+            }
+        } catch (Exception e) {
+            FnLog.w(ctx, "清理解包残留失败：" + e.getMessage());
+        }
         try {
             StatFs stat = new StatFs(Environment.getDataDirectory().getPath());
             d.availableBytes = stat.getAvailableBytes();
@@ -46,7 +58,12 @@ final class DeviceProbe {
         d.rootAvailable = Shell.root("id -u").output.equals("0");
         d.shizukuAvailable = false; // 运行时由 Shizuku 授权桥接探测
         d.localIp = findLocalIp();
-        evaluate(d, Prefs.storeGb(ctx));
+        Manifest bundled = null;
+        try {
+            bundled = Manifest.loadBundled(ctx);
+        } catch (Exception ignore) {
+        }
+        evaluate(d, Prefs.storeGb(ctx), reusablePackageBytes(ctx, d, bundled));
         return d;
     }
 
@@ -103,7 +120,7 @@ final class DeviceProbe {
         return "<手机IP>";
     }
 
-    private static void evaluate(DeviceInfo d, int quotaGb) {
+    private static void evaluate(DeviceInfo d, int quotaGb, long packageBytesNeeded) {
         boolean arm64 = "arm64-v8a".equals(d.abi);
         boolean x64 = "x86_64".equals(d.abi);
         d.checks.add(new DeviceInfo.Check("处理器架构",
@@ -127,7 +144,7 @@ final class DeviceProbe {
                 String.format(java.util.Locale.US, "%.1f GiB", d.totalRamBytes / 1073741824.0),
                 d.totalRamBytes >= 3L * 1024 * 1024 * 1024 ? DeviceInfo.Check.PASS : DeviceInfo.Check.FAIL));
 
-        d.checks.add(storageCheck(d.availableBytes, quotaGb));
+        d.checks.add(storageCheck(d.availableBytes, quotaGb, packageBytesNeeded));
 
         d.checks.add(new DeviceInfo.Check("电量与充电",
                 "充电中或电量 ≥ 50%（建议项，不满足仅提醒）",
@@ -145,19 +162,54 @@ final class DeviceProbe {
     static final double SYSTEM_PACKAGE_GIB = 2.0;
     static final double SYSTEM_ROOTFS_GIB = 6.0;
 
-    /** 首次安装所需总空间 = 系统镜像下载包 + 解压后的系统文件 + 给“存储空间 1”预留的配额 */
-    static double minStorageGiB(int quotaGb) {
-        return SYSTEM_PACKAGE_GIB + SYSTEM_ROOTFS_GIB + quotaGb;
+    /** 已下载可直接复用的系统包字节数（找不到则返回 0，表示仍需下载约 2 GiB） */
+    static long reusablePackageBytes(Context ctx, DeviceInfo d, Manifest m) {
+        if (m == null) return 0;
+        try {
+            java.util.List<Manifest.Component> list = m.componentsFor(d.codename);
+            if (list.isEmpty()) return 0;
+            Manifest.Component c = list.get(0);
+            File f = LocalBuilder.findDownloadedPackage(ctx, c);
+            return f == null ? 0 : Math.max(0, c.size);
+        } catch (Exception e) {
+            return 0;
+        }
     }
 
-    static DeviceInfo.Check storageCheck(long availableBytes, int quotaGb) {
-        double need = minStorageGiB(quotaGb);
-        long needBytes = (long) (need * 1073741824.0);
-        return new DeviceInfo.Check("可用存储",
-                String.format(java.util.Locale.US,
-                        "最低 %.0f GiB（系统镜像 2 GiB + 解压约 6 GiB + 预留配额 %d GiB）", need, quotaGb),
-                String.format(java.util.Locale.US, "%.1f GiB", availableBytes / 1073741824.0),
-                availableBytes >= needBytes ? DeviceInfo.Check.PASS : DeviceInfo.Check.FAIL);
+    /**
+     * 物理必需空间 = 仍需下载的镜像包（已下载可复用则为 0）+ 解压约 6 GiB；
+     * 加所选配额后是“装完还能放满预留空间”的推荐值。配额只是卷的可用上限、并不预占磁盘，
+     * 所以物理必需空间不达标才判不通过，配额放不下只作提醒，不阻断安装。
+     */
+    static DeviceInfo.Check storageCheck(long availableBytes, int quotaGb, long packageBytesNeeded) {
+        double download = packageBytesNeeded / 1073741824.0;
+        double hard = download + SYSTEM_ROOTFS_GIB;
+        double full = hard + quotaGb;
+        long hardBytes = (long) (hard * 1073741824.0);
+        long fullBytes = (long) (full * 1073741824.0);
+        String pkgText = packageBytesNeeded > 0
+                ? String.format(java.util.Locale.US, "系统镜像 %.1f GiB + 解压约 %.0f GiB", download, SYSTEM_ROOTFS_GIB)
+                : String.format(java.util.Locale.US, "解压约 %.0f GiB（已下载的系统包直接复用，无需再下）", SYSTEM_ROOTFS_GIB);
+        String avail = String.format(java.util.Locale.US, "%.1f GiB", availableBytes / 1073741824.0);
+        int state;
+        String req;
+        String actual;
+        if (availableBytes < hardBytes) {
+            state = DeviceInfo.Check.FAIL;
+            req = String.format(java.util.Locale.US, "最低 %.1f GiB（%s），再加 %d GiB 预留配额共 %.1f GiB",
+                    hard, pkgText, quotaGb, full);
+            actual = avail + "（至少还差 " + String.format(java.util.Locale.US, "%.1f", (hardBytes - availableBytes) / 1073741824.0) + " GiB）";
+        } else if (availableBytes < fullBytes) {
+            state = DeviceInfo.Check.WARN;
+            req = String.format(java.util.Locale.US, "建议 %.1f GiB（%s + %d GiB 预留配额）；物理最低 %.1f GiB",
+                    full, pkgText, quotaGb, hard);
+            actual = avail + "（够安装，装完剩余空间放不满 " + quotaGb + " GB 配额，可继续或把滑块调小）";
+        } else {
+            state = DeviceInfo.Check.PASS;
+            req = String.format(java.util.Locale.US, "最低 %.1f GiB（%s + %d GiB 预留配额）", full, pkgText, quotaGb);
+            actual = avail;
+        }
+        return new DeviceInfo.Check("可用存储", req, actual, state);
     }
 
     /** 取内核版本号开头一段，如 4.19.157-perf+，避免整行 /proc/version 太长 */
