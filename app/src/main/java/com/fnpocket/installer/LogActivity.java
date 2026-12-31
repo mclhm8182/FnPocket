@@ -126,6 +126,22 @@ public class LogActivity extends Activity {
             sb.append("\n==== 容器输出 ====\n");
             sb.append(clipTail(tailFile(console, 16 * 1024), 4000));
         }
+        // 容器内主守护脚本的启动记录（各服务拉起顺序、PostgreSQL 是否就绪、卷登记结果）
+        File boot = new File(getFilesDir(), "fnos/rootfs/var/log/fnpocket/boot.log");
+        if (boot.isFile() && boot.length() > 0) {
+            sb.append("\n==== 容器 boot.log（末尾部分） ====\n");
+            sb.append(clipTail(tailFile(boot, 16000), 8000));
+            if (!sb.toString().endsWith("\n")) sb.append("\n");
+        }
+        // 进程状态：能直接看出主栈 / PostgreSQL 是活着还是已经退出
+        sb.append("\n==== 容器进程 ====\n");
+        for (String n : new String[]{"init", "postgres"}) {
+            File pf = new File(getFilesDir(), "fnos/logs/" + n + ".pid");
+            int pid = LocalBuilder.readPid(pf);
+            sb.append(n).append(".pid=").append(pid)
+                    .append(pid > 0 ? (LocalBuilder.pidAlive(pid) ? " 运行中" : " 已退出") : " 无记录")
+                    .append("\n");
+        }
 
         String text = sb.toString();
         String name = "fnpocket-log-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";

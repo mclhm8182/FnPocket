@@ -362,13 +362,16 @@ final class LocalBuilder {
                 + "export PROOT_TMP_DIR=\"$APP/fnos/tmp\"\n"
                 + "export PROOT_NO_SECCOMP=1\n"
                 + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
-                // 1) PostgreSQL：以 postgres(105:116) 身份单独起；兼容层负责 /proc/self/exe 与 statx/access
+                // 上次运行残留的共享内存文件（Android 无 SysV IPC，由兼容层用 /tmp 文件模拟）先清掉，避免旧段被当成仍在使用的段
+                + "rm -rf \"$ROOTFS/tmp/.fnpocket-shm\" 2>/dev/null\n"
+                // 1) PostgreSQL：以 postgres(105:116) 身份单独起；兼容层负责 /proc/self/exe、statx/access 与 SysV 共享内存仿真
                 + "nohup \"$BIN/libproot.so\" -i 105:116 -r \"$ROOTFS\" -b /proc:/proc -b /sys:/sys -b /dev:/dev -w / "
                 + "/usr/bin/env LD_PRELOAD=/usr/lib/libfnpocket-compat.so "
                 + "FNPOCKET_SELF_EXE=/usr/lib/postgresql/15/bin/postgres "
                 + "/usr/lib/postgresql/15/bin/postgres -D /var/lib/postgresql/15/main "
                 + "-c config_file=/etc/postgresql/15/main/postgresql.conf "
                 + ">$APP/fnos/logs/postgres.log 2>&1 &\n"
+                + "echo $! > \"$APP/fnos/logs/postgres.pid\"\n"
                 // 2) 主服务栈：root 身份跑 fnpocket-init.sh，按依赖拉起全部 fnOS 服务并保活
                 // 手机存储共享：把手机 /sdcard 挂到 /vol1/1000/手机存储，飞牛里直接读写相册、下载等文件
                 + "PHONE=\"\"\n"
@@ -377,6 +380,7 @@ final class LocalBuilder {
                 + "if [ -n \"$PHONE\" ] && [ -d \"$ROOTFS/vol1/1000/手机存储\" ]; then BINDS=\"$BINDS -b $PHONE:/vol1/1000/手机存储\"; fi\n"
                 + "nohup \"$BIN/libproot.so\" -0 -r \"$ROOTFS\" $BINDS "
                 + "-w / /bin/bash /usr/local/sbin/fnpocket-init.sh >$APP/fnos/logs/init.log 2>&1 &\n"
+                + "echo $! > \"$APP/fnos/logs/init.pid\"\n"
                 + "echo 'fnOS 用户态容器启动中'\n";
         File f = new File(fnosDir, "start-fnos.sh");
         try (FileWriter fw = new FileWriter(f, false)) {
@@ -490,8 +494,18 @@ final class LocalBuilder {
         }
     }
 
-    /** 遍历 /proc 看本应用进程组里还有没有带 rootfs 参数在跑的 proot（主栈或 PostgreSQL 任一存活即算在跑） */
+    /**
+     * 容器是否在运行：优先看启动脚本落下的 pid 文件（主栈与 PostgreSQL 任一存活即算在跑）。
+     * 不能只靠扫 /proc 的 cmdline：PRoot 的进程名/命令行在不同 ROM 上可能被改写或读不到，
+     * 曾导致容器明明活着却被判定“未运行”，每 6 秒重复拉起、postgres 日志被反复截断。
+     */
     static boolean isContainerRunning(Context ctx) {
+        File logDir = new File(ctx.getFilesDir(), "fnos/logs");
+        for (String n : new String[]{"init.pid", "postgres.pid"}) {
+            int pid = readPid(new File(logDir, n));
+            if (pid > 0 && pidAlive(pid)) return true;
+        }
+        // 没有 pid 文件（旧版本启动的进程）时退回扫 /proc
         final String root = rootfsDir(ctx).getAbsolutePath();
         File proc = new File("/proc");
         File[] pids = proc.listFiles();
@@ -508,6 +522,40 @@ final class LocalBuilder {
             }
         }
         return false;
+    }
+
+    /** 读取 pid 文件；文件不存在或内容非法返回 -1 */
+    static int readPid(File f) {
+        if (!f.isFile()) return -1;
+        try (java.io.BufferedReader br = new java.io.BufferedReader(
+                new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"))) {
+            String line = br.readLine();
+            if (line == null) return -1;
+            return Integer.parseInt(line.trim());
+        } catch (Exception e) {
+            return -1;
+        }
+    }
+
+    /** /proc/&lt;pid&gt; 存在且不是僵尸进程才算活着 */
+    static boolean pidAlive(int pid) {
+        if (pid <= 0) return false;
+        File stat = new File("/proc/" + pid + "/stat");
+        if (!stat.isFile()) return false;
+        try (InputStream in = new java.io.FileInputStream(stat)) {
+            byte[] buf = new byte[512];
+            int n = in.read(buf);
+            if (n <= 0) return true;
+            String s = new String(buf, 0, n, "UTF-8");
+            int rp = s.lastIndexOf(')');
+            if (rp >= 0 && rp + 2 < s.length()) {
+                char state = s.charAt(rp + 2);
+                return state != 'Z' && state != 'X';
+            }
+            return true;
+        } catch (Exception e) {
+            return true;
+        }
     }
 
     /** 取容器最近一次启动失败的关键行（init.log / postgres.log 末尾），用于界面提示，不用翻整份日志 */

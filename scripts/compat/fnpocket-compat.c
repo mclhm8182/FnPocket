@@ -8,6 +8,9 @@
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
 #include <sys/socket.h>
+#include <sys/shm.h>
+#include <sys/ipc.h>
+#include <sys/mman.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <time.h>
@@ -174,4 +177,184 @@ int getsockopt(int sockfd, int level, int optname, void *optval, socklen_t *optl
         }
     }
     return r;
+}
+
+/* ---- System V / POSIX 共享内存仿真 ----
+ * Android 应用进程的 seccomp/内核不提供 SysV IPC：shmget 直接返回 ENOSYS。
+ * PostgreSQL 15 即使主共享内存走 mmap，启动时仍会创建一个 sizeof(PGShmemHeader)
+ * （56 字节）的 SysV 标记段，shmget 失败就 FATAL 退出，数据库起不来，
+ * WebUI 登录页虽然能打开但任何账号都认证失败（表现为“密码错误”）。
+ * 这里用 rootfs 内 /tmp 下的 mmap 共享文件模拟 shmget/shmat/shmdt/shmctl：
+ * 有 key 的段以 key 命名文件，IPC_PRIVATE 用 pid+序号；IPC_RMID 即 unlink，
+ * 已映射的进程不受影响。同时把 POSIX 命名共享内存（glibc 的 /dev/shm）
+ * 重定向到同一目录，避免 Android 没有 /dev/shm 导致 dynamic_shared_memory 失败。 */
+#define FNP_SHM_MAX 128
+#define FNP_MAP_MAX 128
+
+struct fnp_shm_ent { int id; };
+struct fnp_map_ent { void *addr; size_t size; };
+static struct fnp_shm_ent fnp_shms[FNP_SHM_MAX];
+static int fnp_shm_cnt = 0;
+static struct fnp_map_ent fnp_maps[FNP_MAP_MAX];
+static int fnp_map_cnt = 0;
+static int fnp_priv_seq = 0;
+
+static void fnp_shm_dir(char *out, size_t n) {
+    const char *e = getenv("FNPOCKET_SHM_DIR");
+    snprintf(out, n, "%s", (e && e[0]) ? e : "/tmp/.fnpocket-shm");
+}
+
+static void fnp_shm_mkdir(void) {
+    char d[200];
+    fnp_shm_dir(d, sizeof d);
+    if (mkdir(d, 0777) == 0) chmod(d, 0777);
+}
+
+static void fnp_shm_path(int id, char *out, size_t n) {
+    char d[160];
+    fnp_shm_dir(d, sizeof d);
+    snprintf(out, n, "%s/%s%d", d, (id >= 0x40000000) ? "p" : "k", id);
+}
+
+static int fnp_shm_track(int id) {
+    for (int i = 0; i < fnp_shm_cnt; i++) if (fnp_shms[i].id == id) return id;
+    if (fnp_shm_cnt < FNP_SHM_MAX) fnp_shms[fnp_shm_cnt++].id = id;
+    return id;
+}
+
+static int fnp_shm_new_private(void) {
+    for (int tries = 0; tries < 1024; tries++) {
+        int id = 0x40000000 | ((getpid() & 0x3fff) << 8) | (fnp_priv_seq++ & 0xff);
+        int used = 0;
+        for (int i = 0; i < fnp_shm_cnt; i++) if (fnp_shms[i].id == id) { used = 1; break; }
+        if (!used) return fnp_shm_track(id);
+    }
+    return 0x40000000;
+}
+
+int shmget(key_t key, size_t size, int shmflg) {
+    char path[220];
+    struct stat st;
+    int id, exists, fd;
+
+    if (size > 0x7fffffffUL) { errno = EINVAL; return -1; }
+    fnp_shm_mkdir();
+    if (key == IPC_PRIVATE) {
+        id = fnp_shm_new_private();
+    } else {
+        id = (int)((unsigned long)key & 0x3fffffffUL);
+        if (id == 0) id = 1;
+        fnp_shm_track(id);
+    }
+    fnp_shm_path(id, path, sizeof path);
+    exists = (stat(path, &st) == 0);
+
+    if (exists) {
+        if ((shmflg & IPC_CREAT) && (shmflg & IPC_EXCL)) { errno = EEXIST; return -1; }
+        if (size > 0 && (size_t)st.st_size < size) { errno = EINVAL; return -1; }
+        return id;
+    }
+    if (!(shmflg & IPC_CREAT)) { errno = ENOENT; return -1; }
+
+    fd = open(path, O_RDWR | O_CREAT | O_EXCL, 0666);
+    if (fd < 0) {
+        if (errno == EEXIST) return id;
+        return -1;
+    }
+    if (ftruncate(fd, size ? (off_t)size : 1) != 0) {
+        int e = errno;
+        close(fd);
+        unlink(path);
+        errno = e;
+        return -1;
+    }
+    close(fd);
+    return id;
+}
+
+void *shmat(int shmid, const void *shmaddr, int shmflg) {
+    char path[220];
+    struct stat st;
+    int fd, prot;
+    void *p;
+
+    fnp_shm_path(shmid, path, sizeof path);
+    fd = open(path, (shmflg & SHM_RDONLY) ? O_RDONLY : O_RDWR);
+    if (fd < 0) return (void *)-1;
+    if (fstat(fd, &st) != 0) { int e = errno; close(fd); errno = e; return (void *)-1; }
+    prot = PROT_READ | ((shmflg & SHM_RDONLY) ? 0 : PROT_WRITE);
+    p = mmap((void *)shmaddr, st.st_size > 0 ? (size_t)st.st_size : 4096,
+             prot, MAP_SHARED, fd, 0);
+    close(fd);
+    if (p == MAP_FAILED) return (void *)-1;
+    if (fnp_map_cnt < FNP_MAP_MAX) {
+        fnp_maps[fnp_map_cnt].addr = p;
+        fnp_maps[fnp_map_cnt].size = st.st_size > 0 ? (size_t)st.st_size : 4096;
+        fnp_map_cnt++;
+    }
+    return p;
+}
+
+int shmdt(const void *shmaddr) {
+    for (int i = 0; i < fnp_map_cnt; i++) {
+        if (fnp_maps[i].addr == shmaddr) {
+            size_t sz = fnp_maps[i].size;
+            fnp_maps[i] = fnp_maps[--fnp_map_cnt];
+            if (munmap((void *)shmaddr, sz) != 0) return -1;
+            return 0;
+        }
+    }
+    errno = EINVAL;
+    return -1;
+}
+
+int shmctl(int shmid, int cmd, struct shmid_ds *buf) {
+    char path[220];
+    fnp_shm_path(shmid, path, sizeof path);
+    if (cmd == IPC_RMID) {
+        if (unlink(path) != 0 && errno != ENOENT) return -1;
+        for (int i = 0; i < fnp_shm_cnt; i++) {
+            if (fnp_shms[i].id == shmid) { fnp_shms[i] = fnp_shms[--fnp_shm_cnt]; break; }
+        }
+        return 0;
+    }
+    if (cmd == IPC_STAT) {
+        struct stat st;
+        if (stat(path, &st) != 0) return -1;
+        if (!buf) { errno = EFAULT; return -1; }
+        memset(buf, 0, sizeof(*buf));
+        buf->shm_segsz = st.st_size;
+        buf->shm_atime = st.st_atime;
+        buf->shm_dtime = st.st_ctime;
+        buf->shm_ctime = st.st_ctime;
+        buf->shm_cpid = (pid_t)st.st_uid;
+        buf->shm_nattch = 1;
+        buf->shm_perm.__key = shmid;
+        buf->shm_perm.mode = (mode_t)(st.st_mode & 0777);
+        return 0;
+    }
+    if (cmd == IPC_SET) return 0;
+    return 0;
+}
+
+/* POSIX 命名共享内存：glibc 的 shm_open 固定写 /dev/shm，Android 没有这个目录 */
+static void fnp_devshm_path(const char *name, char *out, size_t n) {
+    char d[180];
+    fnp_shm_dir(d, sizeof d);
+    snprintf(d + strlen(d), sizeof(d) - strlen(d), "/devshm");
+    mkdir(d, 0777);
+    if (name && name[0] == '/') name++;
+    snprintf(out, n, "%s/%s", d, name ? name : "noname");
+}
+
+int shm_open(const char *name, int oflag, mode_t mode) {
+    char path[400];
+    fnp_devshm_path(name, path, sizeof path);
+    return open(path, oflag | O_CLOEXEC, mode);
+}
+
+int shm_unlink(const char *name) {
+    char path[400];
+    fnp_devshm_path(name, path, sizeof path);
+    return unlink(path);
 }

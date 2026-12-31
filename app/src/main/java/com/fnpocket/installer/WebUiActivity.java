@@ -198,7 +198,14 @@ public class WebUiActivity extends Activity {
                 + "var txt=vis.filter(function(i){return i.type==='text'||i.type==='email'||i.type==='tel'||!i.type;});"
                 + "var pwd=vis.filter(function(i){return i.type==='password';});"
                 + "if(txt.length&&!txt[0].value)f(txt[0],u);"
-                + "pwd.forEach(function(i){if(!i.value)f(i,p);});})();";
+                + "pwd.forEach(function(i){if(!i.value)f(i,p);});"
+                + "var filled=txt.length&&txt[0].value&&pwd.length&&pwd.every(function(i){return !!i.value;});"
+                + "if(filled&&!window.__fnLoginClicked){"
+                + "var clickLogin=function(){var bs=[].slice.call(document.querySelectorAll('button'));"
+                + "var b=bs.filter(function(x){return x.offsetParent!==null&&!x.disabled&&/^(登录|登 ?录|立即登录)$/.test((x.innerText||'').replace(/\\s+/g,' ').trim());})[0];"
+                + "if(!b)return;if(window.__fnLoginClicked)return;window.__fnLoginClicked=true;b.click();};"
+                + "setTimeout(clickLogin,1200);}"
+                + "})();";
         try {
             v.evaluateJavascript(js, null);
         } catch (Exception ignored) {
