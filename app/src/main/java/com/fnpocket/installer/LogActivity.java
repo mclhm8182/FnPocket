@@ -106,14 +106,25 @@ public class LogActivity extends Activity {
                 .append(" / ").append(android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : "?")
                 .append("\n\n");
 
-        sb.append("==== App 日志 ====\n");
-        String appLog = FnLog.tail(this, 128 * 1024);
+        sb.append("==== App 日志（末尾部分） ====\n");
+        String appLog = clipTail(FnLog.tail(this, 64 * 1024), 30000);
         sb.append(TextUtils.isEmpty(appLog) ? "（空）\n" : appLog);
 
+        // 容器里各服务自己的输出才是“5666 为什么没起来”的关键：按重要性各自保留末尾
+        String[] names = {"init.log", "postgres.log", "console.log"};
+        int[] budgets = {24000, 12000, 4000};
+        File logDir = new File(getFilesDir(), "fnos/logs");
+        for (int i = 0; i < names.length; i++) {
+            File f = new File(logDir, names[i]);
+            if (!f.isFile() || f.length() == 0) continue;
+            sb.append("\n==== 容器 ").append(names[i]).append("（末尾部分） ====\n");
+            sb.append(clipTail(tailFile(f, budgets[i] * 2), budgets[i]));
+            if (!sb.toString().endsWith("\n")) sb.append("\n");
+        }
         File console = new File(getFilesDir(), "fnos/console.log");
         if (console.isFile()) {
             sb.append("\n==== 容器输出 ====\n");
-            sb.append(tailFile(console, 16 * 1024));
+            sb.append(clipTail(tailFile(console, 16 * 1024), 4000));
         }
 
         String text = sb.toString();
@@ -134,13 +145,20 @@ public class LogActivity extends Activity {
         Intent send = new Intent(Intent.ACTION_SEND);
         send.setType("text/plain");
         send.putExtra(Intent.EXTRA_SUBJECT, "FnPocket 运行日志");
-        send.putExtra(Intent.EXTRA_TEXT, text.length() > 60000 ? text.substring(0, 60000) + "\n…（已截断）" : text);
+        send.putExtra(Intent.EXTRA_TEXT, clipTail(text, 60000));
         Intent chooser = Intent.createChooser(send, "分享日志");
         try {
             startActivity(chooser);
         } catch (Exception e) {
             Toast.makeText(this, path != null ? "已导出到 " + path : "分享失败", Toast.LENGTH_LONG).show();
         }
+    }
+
+    /** 超长时保留末尾（最新的日志），开头用省略标记，避免截断后只剩旧报错 */
+    private static String clipTail(String text, int maxChars) {
+        if (text == null) return "";
+        if (text.length() <= maxChars) return text;
+        return "…（前面 " + (text.length() - maxChars) + " 字已省略）\n" + text.substring(text.length() - maxChars);
     }
 
     private String version() {

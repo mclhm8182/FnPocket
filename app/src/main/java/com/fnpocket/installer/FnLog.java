@@ -46,8 +46,14 @@ final class FnLog {
 
     private static void write(Context ctx, String level, String msg) {
         if (ctx == null || msg == null) return;
+        // 单条日志最长 2000 字：以前把 toybox tar 的几千行报错整段塞进一条日志，
+        // 正文被撑到上百 KB，导出时 60 KB 上限只截到旧报错、看不到后面的关键信息。
+        String body = msg;
+        if (body.length() > 2000) {
+            body = body.substring(0, 2000) + "…（共 " + msg.length() + " 字，已截断）";
+        }
         String line = new SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(new Date())
-                + " " + level + " " + msg + "\n";
+                + " " + level + " " + body + "\n";
         synchronized (LOCK) {
             try {
                 File f = file(ctx);
@@ -80,9 +86,38 @@ final class FnLog {
                 int nl = s.indexOf('\n');
                 if (nl > 0) s = s.substring(nl + 1);
             }
+            // 当前文件不足上限时，把轮转出去的上一份日志接上，避免刚好在切文件时丢上下文
+            if (start == 0 && len < maxBytes) {
+                File old = new File(dir(ctx), "fnpocket.log.1");
+                if (old.isFile()) {
+                    int room = (int) Math.min(maxBytes - len, old.length());
+                    String prev = tailOf(old, room);
+                    if (!prev.isEmpty()) s = prev + s;
+                }
+            }
             return s;
         } catch (Exception e) {
             return "读取日志失败：" + e.getMessage();
+        }
+    }
+
+    /** 读取任意文件尾部 maxBytes 字节，并在截断处对齐到下一行开头 */
+    private static String tailOf(File f, int maxBytes) {
+        if (maxBytes <= 0) return "";
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            long len = raf.length();
+            long start = Math.max(0, len - maxBytes);
+            byte[] buf = new byte[(int) (len - start)];
+            raf.seek(start);
+            raf.readFully(buf);
+            String s = new String(buf, "UTF-8");
+            if (start > 0) {
+                int nl = s.indexOf('\n');
+                if (nl > 0) s = s.substring(nl + 1);
+            }
+            return s;
+        } catch (Exception e) {
+            return "";
         }
     }
 }
