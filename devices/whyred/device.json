@@ -1,0 +1,80 @@
+{
+  "codename": "whyred",
+  "name": "Redmi Note 5 / Redmi Note 5 Pro (国际版)",
+  "soc": "Qualcomm SDM636 Snapdragon 636",
+  "architecture": "aarch64",
+  "partition_scheme": "A-only",
+  "boot_partition": "boot",
+  "status": "primary-bringup",
+  "tier": 1,
+  "priority": "first-target",
+  "fnos_baseline": "1.2.1011",
+  "kernel": {
+    "baseline": "mainline / postmarketOS qcom-sdm660",
+    "verified_version": "7.2.15-2 (Nura)",
+    "min_version": 5.15,
+    "required_configs": [
+      "CONFIG_ARM64",
+      "CONFIG_CGROUPS",
+      "CONFIG_NAMESPACES",
+      "CONFIG_OVERLAY_FS",
+      "CONFIG_NETFILTER_XT_MATCH_COMMENT",
+      "CONFIG_EXT4_FS"
+    ]
+  },
+  "hardware": {
+    "cpu": "Kryo 260 (4x Cortex-A73 1.8GHz + 4x Cortex-A53 1.6GHz), ARMv8.0",
+    "gpu": "Adreno 509",
+    "ram_variants_gb": [3, 4, 6],
+    "min_ram_gb": 2,
+    "recommended_ram_gb": 4,
+    "storage_variants_gb": [32, 64, 128],
+    "storage_type": "eMMC 5.1",
+    "network": "Wi-Fi 5 (2.4/5GHz), 4G LTE 双卡",
+    "usb": "Micro-USB 2.0, USB OTG (主线内核下未打通)"
+  },
+  "partitions": {
+    "fnos_root": {
+      "filesystem": "ext4",
+      "min_size_gib": 12,
+      "recommended_size_gib": 20,
+      "note": "系统盘，安装时会清空；whyred 无空闲分区，需从 /data 或 cust 缩容后重建，务必先备份"
+    },
+    "fnos_vol": {
+      "filesystem": "unformatted",
+      "note": "存储池，进入 fnOS 后创建；受机身闪存容量限制，建议 64GB 及以上版本"
+    }
+  },
+  "webui": {
+    "http": 5666,
+    "https": 5667,
+    "default_user": "admin",
+    "note": "默认密码以所刷 rootfs 版本为准，首次登录必须修改"
+  },
+  "working_on_mainline": [
+    "eMMC 内部存储",
+    "Wi-Fi",
+    "3D 加速 (Adreno 509)",
+    "USB 网络 (adb/RNDIS)",
+    "屏幕与触摸",
+    "电池与充电"
+  ],
+  "broken_on_mainline": [
+    "基带通话 / 短信 / 移动数据",
+    "相机",
+    "音频播放",
+    "USB OTG 外挂硬盘",
+    "GPS"
+  ],
+  "references": [
+    "https://wiki.postmarketos.org/wiki/Xiaomi_Redmi_Note_5_Pro_(xiaomi-whyred)",
+    "https://www.mi.com/redminote5/specs"
+  ],
+  "limitations": [
+    "主线内核下基带与 USB OTG 未打通，无法用移动数据或 OTG 挂硬盘扩容，只能靠机身闪存与 Wi-Fi",
+    "3GB 内存版本可启动但 Docker 与多应用场景偏紧，建议 4GB/6GB 版本",
+    "A-only 分区且无现成空闲分区，需要缩容 /data 腾出空间，操作有数据丢失风险",
+    "骁龙 636 无 NPU，相册 AI 与硬件转码能力有限",
+    "Micro-USB 2.0 供电与带宽较弱，长期插电需关注发热与电池"
+  ]
+}
