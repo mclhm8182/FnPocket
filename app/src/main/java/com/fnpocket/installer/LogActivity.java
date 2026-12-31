@@ -95,8 +95,14 @@ public class LogActivity extends Activity {
         scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
     }
 
-    /** 把 App 日志和容器输出拼成一份完整报告，写到外部可访问目录并唤起系统分享。 */
+    /** 把 App 日志和容器输出拼成一份完整报告，写到外部可访问目录并唤起系统分享。
+     *  登录自检需要走 WebSocket 加密握手，可能耗时数秒，因此放到子线程，避免卡住主线程。 */
     private void export() {
+        Toast.makeText(this, "正在生成日志（含登录自检）…", Toast.LENGTH_SHORT).show();
+        new Thread(this::buildAndShare).start();
+    }
+
+    private void buildAndShare() {
         StringBuilder sb = new StringBuilder();
         sb.append("FnPocket 运行日志\n");
         sb.append("时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append("\n");
@@ -190,6 +196,10 @@ public class LogActivity extends Activity {
         sb.append("\n==== 端口与 HTTP 探测 ====\n");
         sb.append(probePort(5666)).append("\n").append(probePort(5665)).append("\n").append(probePort(5432)).append("\n");
         sb.append(probeHttp(5666)).append("\n").append(probeHttp(5665)).append("\n");
+        // 登录自检：直接走 fnOS 的 WebSocket RPC 用 App 里保存的账号密码试一次登录，
+        // 只记录返回码/错误码，不写密码本身；这样导出日志就能直接看到“用户名或密码错误”对应的 errno
+        sb.append("\n==== 登录自检 ====\n");
+        sb.append(probeLogin(Prefs.user(this), Prefs.pass(this))).append("\n");
         // 账号环境：fnOS 的登录密码校验走 Linux 用户体系（usersrv 写 /etc/shadow），
         // 若容器里连管理员用户都没有，任何账号点登录都会显示“密码错误”
         sb.append("\n==== 账号环境 ====\n");
@@ -302,16 +312,20 @@ public class LogActivity extends Activity {
         }
         if (path != null) FnLog.i(this, "日志已导出：" + path);
 
-        Intent send = new Intent(Intent.ACTION_SEND);
-        send.setType("text/plain");
-        send.putExtra(Intent.EXTRA_SUBJECT, "FnPocket 运行日志");
-        send.putExtra(Intent.EXTRA_TEXT, clipTail(text, 60000));
-        Intent chooser = Intent.createChooser(send, "分享日志");
-        try {
-            startActivity(chooser);
-        } catch (Exception e) {
-            Toast.makeText(this, path != null ? "已导出到 " + path : "分享失败", Toast.LENGTH_LONG).show();
-        }
+        final String finalPath = path;
+        final String finalText = text;
+        runOnUiThread(() -> {
+            Intent send = new Intent(Intent.ACTION_SEND);
+            send.setType("text/plain");
+            send.putExtra(Intent.EXTRA_SUBJECT, "FnPocket 运行日志");
+            send.putExtra(Intent.EXTRA_TEXT, clipTail(finalText, 60000));
+            Intent chooser = Intent.createChooser(send, "分享日志");
+            try {
+                startActivity(chooser);
+            } catch (Exception e) {
+                Toast.makeText(this, finalPath != null ? "已导出到 " + finalPath : "分享失败", Toast.LENGTH_LONG).show();
+            }
+        });
     }
 
     /** 探测本机端口能否连上：Android 10+ 不允许应用读 /proc/net/tcp，只能直接尝试建连。
@@ -371,6 +385,202 @@ public class LogActivity extends Activity {
         } catch (Exception ignored) {
         }
         return out[0];
+    }
+
+    /** 按 fnOS Web 前端相同的加密协议试一次 user.login，把“用户名或密码错误”的真实错误码写进导出日志。
+     *  只记录结果/错误码，绝不写入密码或密钥。 */
+    private String probeLogin(String user, String pass) {
+        final String[] out = {"user.login：探测超时"};
+        Thread t = new Thread(() -> {
+            java.net.Socket s = null;
+            String stage = "connect";
+            try {
+                s = new java.net.Socket();
+                s.connect(new java.net.InetSocketAddress("127.0.0.1", 5666), 5000);
+                s.setSoTimeout(9000);
+                byte[] raw = new byte[16];
+                new java.security.SecureRandom().nextBytes(raw);
+                String key = android.util.Base64.encodeToString(raw, android.util.Base64.NO_WRAP);
+                String hs = "GET /websocket?type=main HTTP/1.1\r\nHost: 127.0.0.1:5666\r\n"
+                        + "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                        + "Sec-WebSocket-Key: " + key + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+                s.getOutputStream().write(hs.getBytes("UTF-8"));
+                java.io.InputStream in = s.getInputStream();
+                java.io.ByteArrayOutputStream hdr = new java.io.ByteArrayOutputStream();
+                int b;
+                while ((b = in.read()) != -1) {
+                    hdr.write(b);
+                    if (hdr.size() >= 4 && hdr.toString("UTF-8").endsWith("\r\n\r\n")) break;
+                }
+                String resp = hdr.toString("UTF-8");
+                if (!resp.startsWith("HTTP/1.1 101")) {
+                    out[0] = "user.login：WebSocket 握手失败（" + resp.split("\r\n")[0] + "）";
+                    return;
+                }
+                stage = "getRSAPub";
+                String pubResp = wsRpc(s, in, "{\"req\":\"util.crypto.getRSAPub\",\"reqid\":\"pub_diag\"}");
+                String pub = jsonStr(pubResp, "pub");
+                String si = jsonStr(pubResp, "si");
+                if (pub.isEmpty() || si.isEmpty()) {
+                    String siResp = wsRpc(s, in, "{\"req\":\"util.getSI\",\"reqid\":\"si_diag\"}");
+                    if (si.isEmpty()) si = jsonStr(siResp, "si");
+                }
+                if (pub.isEmpty()) {
+                    out[0] = "user.login：获取 RSA 公钥失败（" + pubResp + "）";
+                    return;
+                }
+                stage = "encrypt";
+                String pem = pub.replace("-----BEGIN PUBLIC KEY-----", "")
+                        .replace("-----END PUBLIC KEY-----", "").replaceAll("\\s", "");
+                java.security.PublicKey pk = java.security.KeyFactory.getInstance("RSA")
+                        .generatePublic(new java.security.spec.X509EncodedKeySpec(
+                                android.util.Base64.decode(pem, android.util.Base64.NO_WRAP)));
+                // 与前端一致：32 字节随机 AES 密钥用 RSA/PKCS1v15 加密，登录体用 AES-CBC 加密
+                byte[] aesKey = new byte[32];
+                new java.security.SecureRandom().nextBytes(aesKey);
+                byte[] iv = new byte[16];
+                new java.security.SecureRandom().nextBytes(iv);
+                javax.crypto.Cipher rc = javax.crypto.Cipher.getInstance("RSA/ECB/PKCS1Padding");
+                rc.init(javax.crypto.Cipher.ENCRYPT_MODE, pk);
+                byte[] rsa = rc.doFinal(aesKey);
+                javax.crypto.Cipher ac = javax.crypto.Cipher.getInstance("AES/CBC/PKCS5Padding");
+                ac.init(javax.crypto.Cipher.ENCRYPT_MODE,
+                        new javax.crypto.spec.SecretKeySpec(aesKey, "AES"),
+                        new javax.crypto.spec.IvParameterSpec(iv));
+                String login = "{\"req\":\"user.login\",\"reqid\":\"login_diag\",\"user\":\"" + esc(user)
+                        + "\",\"password\":\"" + esc(pass)
+                        + "\",\"stay\":0,\"deviceType\":\"Browser\",\"deviceName\":\"FnPocket-Diag\",\"did\":\"fnpocket\",\"ver\":2,\"si\":\""
+                        + esc(si) + "\"}";
+                byte[] aes = ac.doFinal(login.getBytes("UTF-8"));
+                int b64 = android.util.Base64.NO_WRAP;
+                String body = "{\"req\":\"encrypted\",\"iv\":\"" + android.util.Base64.encodeToString(iv, b64)
+                        + "\",\"rsa\":\"" + android.util.Base64.encodeToString(rsa, b64)
+                        + "\",\"aes\":\"" + android.util.Base64.encodeToString(aes, b64) + "\"}";
+                stage = "encrypted.login";
+                String r = wsRpc(s, in, body);
+                out[0] = "user.login（账号 " + user + "，加密通道）→ " + r
+                        + errLabel(r);
+            } catch (Exception e) {
+                String err = "user.login：自检异常（" + stage + "）" + e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : " " + e.getMessage());
+                // 加密通道异常时再试一次明文 user.login，至少拿到真实 errno
+                try {
+                    if (s != null) s.close();
+                } catch (Exception ignored) {
+                }
+                s = null;
+                try {
+                    s = new java.net.Socket();
+                    s.connect(new java.net.InetSocketAddress("127.0.0.1", 5666), 3000);
+                    s.setSoTimeout(9000);
+                    byte[] r2 = new byte[16];
+                    new java.security.SecureRandom().nextBytes(r2);
+                    String hs2 = "GET /websocket?type=main HTTP/1.1\r\nHost: 127.0.0.1:5666\r\n"
+                            + "Upgrade: websocket\r\nConnection: Upgrade\r\n"
+                            + "Sec-WebSocket-Key: " + android.util.Base64.encodeToString(r2, android.util.Base64.NO_WRAP)
+                            + "\r\nSec-WebSocket-Version: 13\r\n\r\n";
+                    s.getOutputStream().write(hs2.getBytes("UTF-8"));
+                    java.io.InputStream in2 = s.getInputStream();
+                    java.io.ByteArrayOutputStream h2 = new java.io.ByteArrayOutputStream();
+                    int b2;
+                    while ((b2 = in2.read()) != -1) {
+                        h2.write(b2);
+                        if (h2.size() >= 4 && h2.toString("UTF-8").endsWith("\r\n\r\n")) break;
+                    }
+                    if (h2.toString("UTF-8").startsWith("HTTP/1.1 101")) {
+                        String si2 = jsonStr(wsRpc(s, in2, "{\"req\":\"util.getSI\",\"reqid\":\"si_p\"}"), "si");
+                        String plain = "{\"req\":\"user.login\",\"reqid\":\"login_p\",\"user\":\"" + esc(user)
+                                + "\",\"password\":\"" + esc(pass)
+                                + "\",\"stay\":0,\"deviceType\":\"Browser\",\"deviceName\":\"FnPocket-Diag\",\"did\":\"fnpocket\",\"ver\":2"
+                                + (si2.isEmpty() ? "" : ",\"si\":\"" + esc(si2) + "\"") + "}";
+                        String r = wsRpc(s, in2, plain);
+                        out[0] = err + "；明文通道 → " + r + errLabel(r);
+                    } else {
+                        out[0] = err + "；明文通道握手失败";
+                    }
+                } catch (Exception e2) {
+                    out[0] = err + "；明文通道异常 " + e2.getClass().getSimpleName();
+                }
+            } finally {
+                if (s != null) try { s.close(); } catch (Exception ignored) {
+                }
+            }
+        });
+        t.start();
+        try {
+            t.join(25000);
+        } catch (Exception ignored) {
+        }
+        return out[0];
+    }
+
+    private static String errLabel(String r) {
+        if (r == null) return "";
+        if (r.contains("131072")) return " [E_USER_PASSWD_ERROR：用户名或密码错误]";
+        if (r.contains("131073")) return " [E_USER_NOT_EXISTS：账号不存在]";
+        if (r.contains("4096")) return " [E_SYSTEM_INTERNAL_ERROR：系统内部错误，多与 2FA 服务未就绪有关]";
+        if (r.contains("\"result\":\"succ\"")) return " [登录成功]";
+        return "";
+    }
+
+    private static String jsonStr(String s, String key) {
+        if (s == null) return "";
+        String tag = "\"" + key + "\":\"";
+        int i = s.indexOf(tag);
+        if (i < 0) return "";
+        int j = i + tag.length();
+        StringBuilder sb = new StringBuilder();
+        while (j < s.length()) {
+            char c = s.charAt(j++);
+            if (c == '"') break;
+            if (c == '\\' && j < s.length()) {
+                char e = s.charAt(j++);
+                if (e == 'n') sb.append('\n');
+                else if (e == 'r') sb.append('\r');
+                else if (e == 't') sb.append('\t');
+                else sb.append(e);
+            } else sb.append(c);
+        }
+        return sb.toString();
+    }
+
+    private static String esc(String s) {
+        if (s == null) return "";
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", "").replace("\r", "");
+    }
+
+    /** 发送一帧掩码文本 WebSocket 消息，读取一条文本响应（最多 5 秒） */
+    private static String wsRpc(java.net.Socket s, java.io.InputStream in, String json) throws Exception {
+        byte[] data = json.getBytes("UTF-8");
+        byte[] mask = new byte[4];
+        new java.security.SecureRandom().nextBytes(mask);
+        java.io.OutputStream os = s.getOutputStream();
+        int n = data.length;
+        if (n < 126) { os.write(0x81); os.write(0x80 | n); }
+        else if (n < 65536) { os.write(0x81); os.write(0x80 | 126); os.write((n >> 8) & 0xff); os.write(n & 0xff); }
+        else { os.write(0x81); os.write(0x80 | 127); for (int i = 7; i >= 0; i--) os.write((n >> (8 * i)) & 0xff); }
+        os.write(mask);
+        for (int i = 0; i < n; i++) os.write(data[i] ^ mask[i & 3]);
+        os.flush();
+        long deadline = System.currentTimeMillis() + 9000;
+        while (System.currentTimeMillis() < deadline) {
+            int h1 = in.read();
+            int h2 = in.read();
+            if (h1 < 0 || h2 < 0) break;
+            int len = h2 & 0x7f;
+            if (len == 126) len = ((in.read() & 0xff) << 8) | (in.read() & 0xff);
+            else if (len == 127) { len = 0; for (int i = 0; i < 8; i++) len = (len << 8) | (in.read() & 0xff); }
+            byte[] payload = new byte[len];
+            int off = 0;
+            while (off < len) {
+                int rd = in.read(payload, off, len - off);
+                if (rd < 0) break;
+                off += rd;
+            }
+            String text = new String(payload, 0, off, "UTF-8");
+            if (text.contains("\"reqid\"")) return text.length() > 1200 ? text.substring(0, 1200) : text;
+        }
+        return "未收到响应";
     }
 
     /** 超长时保留末尾（最新的日志），开头用省略标记，避免截断后只剩旧报错 */
