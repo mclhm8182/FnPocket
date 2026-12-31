@@ -3,7 +3,7 @@ package com.fnpocket.installer;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 设备探测结果 + 准入判定 */
+/** 设备自检结果与准入判定（免 Root、免刷机） */
 class DeviceInfo {
     static class Check {
         final String title;
@@ -18,32 +18,27 @@ class DeviceInfo {
 
     String abi = "";
     String codename = "";
-    String bootDevice = "";
     String model = "";
-    String verifiedBootState = "";
-    String slotSuffix = "";
+    String androidRelease = "";
+    String kernelVersion = "";
+    int sdk = 0;
     long totalRamBytes = 0;
-    long dataCapacityBytes = 0;
+    long availableBytes = 0;
     int batteryLevel = -1;
+    boolean charging = false;
     boolean rootAvailable = false;
+    boolean shizukuAvailable = false;
     String localIp = "";
-    boolean fnosRootExists = false;
-
-    org.json.JSONObject profile; // 匹配的机型配置，可能为 null
     final List<Check> checks = new ArrayList<>();
-
-    boolean canInstallInApp() {
-        for (Check c : checks) {
-            if (c.state == 2) return false;
-        }
-        // 需要 root 且 fnos_root 已存在才能在 App 内直接写入
-        return rootAvailable && fnosRootExists;
-    }
 
     boolean isEligibleDevice() {
         for (Check c : checks) {
             if (c.state == 2) return false;
         }
         return true;
+    }
+
+    boolean hasPrivilegedBridge() {
+        return rootAvailable || shizukuAvailable;
     }
 }

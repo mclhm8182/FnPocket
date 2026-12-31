@@ -4,6 +4,7 @@ import org.json.JSONObject;
 import org.junit.Test;
 
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.InputStreamReader;
 import java.io.OutputStream;
@@ -13,13 +14,13 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.zip.GZIPOutputStream;
 
 import static org.junit.Assert.*;
 
-/** 在线清单解析与断点续传下载器测试 */
+/** 在线清单解析、官方 ISO 区间下载与断点续传测试 */
 public class OnlineFlowTest {
 
-    /** 极简 HTTP 服务，仅支持 GET 与 Range，避免依赖 jdk.httpserver 模块 */
     static class MiniServer implements AutoCloseable {
         final ServerSocket server;
         final byte[] payload;
@@ -45,7 +46,7 @@ public class OnlineFlowTest {
                             from = Integer.parseInt(range.substring(6, range.indexOf('-')));
                             partial = true;
                         }
-                        byte[] slice = new byte[payload.length - from];
+                        byte[] slice = new byte[Math.max(0, payload.length - from)];
                         System.arraycopy(payload, from, slice, 0, slice.length);
                         OutputStream os = s.getOutputStream();
                         String header = partial
@@ -69,45 +70,54 @@ public class OnlineFlowTest {
         public void close() throws Exception { server.close(); }
     }
 
-    @Test
-    public void manifestFiltersComponentsByDevice() throws Exception {
-        JSONObject o = new JSONObject("{\n"
-                + "\"fnos_version\":\"1.2.1011\",\n"
-                + "\"webui_port\":5666,\n"
-                + "\"components\":[\n"
-                + "  {\"id\":\"fnos-rootfs\",\"name\":\"rootfs\",\"url\":\"https://x/r.tar.gz\",\"required\":true},\n"
-                + "  {\"id\":\"whyred-fw\",\"name\":\"fw\",\"url\":\"https://x/fw.bin\",\"devices\":[\"whyred\"]},\n"
-                + "  {\"id\":\"alioth-fw\",\"name\":\"fw2\",\"url\":\"https://x/fw2.bin\",\"devices\":[\"alioth\"]}\n"
-                + "]\n}");
-        Manifest m = Manifest.parse(o);
-        assertEquals("1.2.1011", m.fnosVersion);
-        assertEquals(5666, m.webuiPort);
-        List<Manifest.Component> whyred = m.componentsFor("whyred");
-        assertEquals(2, whyred.size());
-        assertEquals("fnos-rootfs", whyred.get(0).id);
-        assertEquals("whyred-fw", whyred.get(1).id);
-        assertEquals(2, m.componentsFor("alioth").size());
+    private static byte[] gzip(String text) throws Exception {
+        ByteArrayOutputStream bos = new ByteArrayOutputStream();
+        try (GZIPOutputStream g = new GZIPOutputStream(bos)) {
+            g.write(text.getBytes(StandardCharsets.UTF_8));
+        }
+        return bos.toByteArray();
     }
 
     @Test
-    public void downloaderResumesAndVerifiesSha256() throws Exception {
-        byte[] payload = "fnos online component payload 0123456789".getBytes(StandardCharsets.UTF_8);
-        String sha = PackageVerifier.sha256(write(new File(System.getProperty("java.io.tmpdir"), "sha-src.bin"), payload));
-        try (MiniServer server = new MiniServer(payload)) {
+    public void manifestParsesOfficialRangeAndMd5() throws Exception {
+        JSONObject o = new JSONObject("{\n"
+                + "\"fnos_version\":\"1.2.1011\",\"webui_port\":8000,\n"
+                + "\"components\":[{\"id\":\"fnos-rootfs\",\"name\":\"rootfs\","
+                + "\"url\":\"https://x/iso\",\"offset\":1153030144,\"size\":2043786507,"
+                + "\"md5\":\"f627526009d1e6339365cd9508158da0\"}]\n}");
+        Manifest m = Manifest.parse(o);
+        Manifest.Component c = m.componentsFor("whyred").get(0);
+        assertEquals(1153030144L, c.offset);
+        assertEquals(2043786507L, c.size);
+        assertEquals("f627526009d1e6339365cd9508158da0", c.md5);
+        assertEquals(1, m.componentsFor("alioth").size());
+    }
+
+    @Test
+    public void downloaderExtractsOffsetRangeAndResumes() throws Exception {
+        byte[] isoPrefix = "FAKE ISO HEADER 0123456789".getBytes(StandardCharsets.US_ASCII);
+        byte[] rootfs = gzip("fnos rootfs payload 0123456789");
+        byte[] iso = new byte[isoPrefix.length + rootfs.length];
+        System.arraycopy(isoPrefix, 0, iso, 0, isoPrefix.length);
+        System.arraycopy(rootfs, 0, iso, isoPrefix.length, rootfs.length);
+
+        try (MiniServer server = new MiniServer(iso)) {
             File dir = Files.createTempDirectory("fnpocket-dl-").toFile();
-            byte[] half = new byte[10];
-            System.arraycopy(payload, 0, half, 0, half.length);
+            byte[] half = new byte[8];
+            System.arraycopy(rootfs, 0, half, 0, half.length);
             Files.write(new File(dir, "rootfs.part").toPath(), half);
 
             Manifest.Component c = new Manifest.Component();
             c.id = "rootfs";
             c.name = "fnOS rootfs";
             c.url = server.url();
-            c.sha256 = sha;
-            c.size = payload.length;
+            c.offset = isoPrefix.length;
+            c.size = rootfs.length;
+            c.sha256 = PackageVerifier.sha256(write(new File(dir, "expected.bin"), rootfs));
 
             File done = Downloader.download(c, dir, (name, downloaded, total) -> {});
-            assertArrayEquals(payload, Files.readAllBytes(done.toPath()));
+            assertArrayEquals(rootfs, Files.readAllBytes(done.toPath()));
+            assertTrue(Downloader.isGzip(done));
             assertEquals(1, server.rangeHits.get());
             PackageVerifier.deleteRecursive(dir);
         }
@@ -115,7 +125,7 @@ public class OnlineFlowTest {
 
     @Test(expected = Exception.class)
     public void downloaderRejectsBadSha256() throws Exception {
-        byte[] payload = "corrupted content".getBytes(StandardCharsets.UTF_8);
+        byte[] payload = gzip("corrupted content");
         try (MiniServer server = new MiniServer(payload)) {
             File dir = Files.createTempDirectory("fnpocket-dl-").toFile();
             Manifest.Component c = new Manifest.Component();

@@ -1,30 +1,21 @@
 {
-  "schema": 1,
+  "schema": 2,
   "fnos_version": "1.2.1011",
   "source_page": "https://www.fnnas.com/download-arm",
   "source_name": "飞牛 fnOS ARM 官方下载",
   "remote_manifest": "https://raw.githubusercontent.com/FnPocket/manifest/main/manifest.json",
-  "webui_port": 5666,
+  "webui_port": 8000,
   "default_user": "admin",
   "components": [
     {
-      "id": "fnos-arm-iso",
-      "name": "fnOS UEFI ARM ISO（官方迅雷源）",
+      "id": "fnos-rootfs",
+      "name": "fnOS ARM 根文件系统",
       "url": "http://thunder.liveupdate.fnnas.com:8080/arm/iso/armsr/fnos_Mainland-PE_arm_1.2.1011_armsr_3133.iso",
-      "md5": "1e2073528f7ffee774012a6a9646bd98",
-      "size": 3201017856,
+      "offset": 1153030144,
+      "size": 2043786507,
+      "md5": "f627526009d1e6339365cd9508158da0",
       "required": true,
-      "note": "官网公开直链，支持 Range 分段续传；MD5 取自官网下载页"
-    },
-    {
-      "id": "whyred-firmware",
-      "name": "whyred 固件与内核模块",
-      "url": "",
-      "sha256": "",
-      "size": 0,
-      "required": true,
-      "devices": ["whyred"],
-      "note": "取自 postmarketOS linux-postmarketos-qcom-sdm660 主线内核构建，待发布"
+      "note": "从官方 UEFI ARM ISO 中按字节区间直接提取 TRIMFS.TGZ，无需下载整盘 ISO；支持 Range 断点续传"
     }
   ]
 }

@@ -8,10 +8,10 @@ android {
 
     defaultConfig {
         applicationId 'com.fnpocket.installer'
-        minSdk 21
+        minSdk 26
         targetSdk 34
-        versionCode 1
-        versionName '0.1.0-bringup'
+        versionCode 2
+        versionName '0.1.0'
     }
 
     def releaseStore = rootProject.file('fnpocket-release.jks')

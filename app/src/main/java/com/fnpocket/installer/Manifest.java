@@ -14,7 +14,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
 
-/** 在线分发清单：小 APK 只带清单与下载器，fnOS 组件按需从云端拉取 */
+/** 在线分发清单：APK 只带清单与下载器，系统本体按需从官方源拉取 */
 final class Manifest {
     static class Component {
         String id;
@@ -22,6 +22,7 @@ final class Manifest {
         String url;
         String sha256;
         String md5;
+        long offset; // 官方 ISO 内的字节起点；0 表示整文件
         long size;
         boolean required;
         List<String> devices = new ArrayList<>();
@@ -32,7 +33,7 @@ final class Manifest {
     String sourcePage = "";
     String sourceName = "";
     String remoteManifest = "";
-    int webuiPort = 5666;
+    int webuiPort = 8000;
     String defaultUser = "admin";
     final List<Component> components = new ArrayList<>();
 
@@ -70,7 +71,7 @@ final class Manifest {
         m.sourcePage = o.optString("source_page", "");
         m.sourceName = o.optString("source_name", "");
         m.remoteManifest = o.optString("remote_manifest", "");
-        m.webuiPort = o.optInt("webui_port", 5666);
+        m.webuiPort = o.optInt("webui_port", 8000);
         m.defaultUser = o.optString("default_user", "admin");
         JSONArray arr = o.optJSONArray("components");
         if (arr == null) return m;
@@ -83,6 +84,7 @@ final class Manifest {
                 c.url = co.optString("url", "");
                 c.sha256 = co.optString("sha256", "");
                 c.md5 = co.optString("md5", "");
+                c.offset = co.optLong("offset", 0);
                 c.size = co.optLong("size", 0);
                 c.required = co.optBoolean("required", true);
                 c.note = co.optString("note", "");

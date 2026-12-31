@@ -7,7 +7,7 @@ import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 
-/** 支持断点续传的组件下载器，完成后做 SHA256 校验 */
+/** 按官方源字节区间断点续传下载，完成后校验长度与哈希 */
 final class Downloader {
     interface Progress {
         void onProgress(String name, long downloaded, long total);
@@ -25,28 +25,46 @@ final class Downloader {
             throw new Exception("组件「" + c.name + "」尚无下载地址：" + c.note);
         }
 
+        long total = c.size > 0 ? c.size : -1;
         long existing = part.isFile() ? part.length() : 0;
-        if (c.size > 0 && existing >= c.size) existing = 0; // 大小异常则重新下载
+        if (total > 0 && existing >= total) existing = 0; // 大小异常则重下
 
+        long start = c.offset + existing;
+        long end = total > 0 ? (c.offset + total - 1) : -1;
         HttpURLConnection conn = (HttpURLConnection) new URL(c.url).openConnection();
         conn.setConnectTimeout(10000);
         conn.setReadTimeout(30000);
         conn.setInstanceFollowRedirects(true);
-        if (existing > 0) conn.setRequestProperty("Range", "bytes=" + existing + "-");
+        String range = "bytes=" + start + "-" + (end > 0 ? String.valueOf(end) : "");
+        conn.setRequestProperty("Range", range);
         int code = conn.getResponseCode();
         if (code != 200 && code != 206) {
             throw new Exception("下载失败 HTTP " + code + "：" + c.name);
         }
-        boolean append = code == 206;
-        long total = c.size > 0 ? c.size : parseContentRange(conn.getHeaderField("Content-Range"),
-                conn.getContentLengthLong() + (append ? existing : 0));
+        if (total <= 0) {
+            long contentLength = conn.getContentLengthLong();
+            if (contentLength > 0) total = contentLength + (code == 206 ? existing : 0);
+        }
+        boolean append = code == 206 && existing > 0;
         long downloaded = append ? existing : 0;
         try (InputStream in = conn.getInputStream();
              OutputStream out = new FileOutputStream(part, append)) {
+            if (code == 200 && c.offset > 0) {
+                long skip = c.offset;
+                while (skip > 0) {
+                    long n = in.skip(skip);
+                    if (n <= 0) {
+                        if (in.read() < 0) throw new Exception("官方镜像不符合预期大小");
+                        skip--;
+                    } else skip -= n;
+                }
+            }
             byte[] buf = new byte[65536];
             int n;
             long lastReport = 0;
             while ((n = in.read(buf)) > 0) {
+                if (total > 0 && downloaded + n > total) n = (int) (total - downloaded);
+                if (n <= 0) break;
                 out.write(buf, 0, n);
                 downloaded += n;
                 if (downloaded - lastReport > 262144) {
@@ -57,10 +75,16 @@ final class Downloader {
         } finally {
             conn.disconnect();
         }
-        progress.onProgress(c.name, downloaded, total);
+        progress.onProgress(c.name, downloaded, total > 0 ? total : downloaded);
 
+        if (total > 0 && part.length() != total) {
+            throw new Exception("下载不完整：" + c.name + "（" + part.length() + " / " + total + " 字节）");
+        }
         if (!hashMatches(part, c)) {
-            throw new Exception("校验失败（SHA256/MD5）：" + c.name + "，请检查网络或重新下载");
+            throw new Exception("校验失败（SHA256/MD5）：" + c.name + "，请重新下载");
+        }
+        if (!isGzip(part)) {
+            throw new Exception("镜像格式校验失败（非 gzip 根文件系统）：" + c.name);
         }
         if (!part.renameTo(done)) {
             throw new Exception("无法保存已下载组件：" + c.name);
@@ -68,14 +92,12 @@ final class Downloader {
         return done;
     }
 
-    private static long parseContentRange(String range, long fallback) {
-        if (range != null && range.contains("/")) {
-            try {
-                return Long.parseLong(range.substring(range.lastIndexOf('/') + 1));
-            } catch (Exception ignored) {
-            }
+    /** 只需确认 gzip 魔数，避免把整包读进内存 */
+    static boolean isGzip(File f) throws Exception {
+        try (InputStream in = new java.io.FileInputStream(f)) {
+            byte[] head = new byte[2];
+            return in.read(head) == 2 && head[0] == (byte) 0x1f && head[1] == (byte) 0x8b;
         }
-        return fallback;
     }
 
     private static boolean hashMatches(File file, Manifest.Component c) {
@@ -87,6 +109,6 @@ final class Downloader {
             try { return c.md5.equalsIgnoreCase(PackageVerifier.md5(file)); }
             catch (Exception e) { return false; }
         }
-        return true; // 清单未给校验值时仅提示
+        return true;
     }
 }
