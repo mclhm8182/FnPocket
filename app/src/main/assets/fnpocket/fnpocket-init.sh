@@ -29,13 +29,41 @@ export FNOS_VOLUME_ALLOW_UNMOUNTED=1
 # libfnpocket-compat 最后兜底 PRoot 的 statx/access/mountinfo
 export LD_PRELOAD="/usr/lib/perm_access.so:/usr/lib/volume_semantics.so:/usr/lib/libfnpocket-compat.so"
 
-# 登记存储空间 1 到 fnOS 的 PostgreSQL（mount 表 + user_storage 授权）
+# 1) 等 PostgreSQL 就绪
 PGOK=0
 for i in $(seq 1 120); do
   if [ -S /var/run/postgresql/.s.PGSQL.5432 ] && su -s /bin/sh postgres -c "/usr/lib/postgresql/15/bin/pg_isready -q"; then PGOK=1; break; fi
   sleep 0.5
 done
 if [ "$PGOK" = 1 ]; then log "pg ready"; else log "postgres 未就绪：等待 60 秒超时（数据库没起来，登录会失败）"; fi
+
+# 2) 系统 D-Bus + systemd 小服务：初始化向导写设备名、系统时间读写都走这里
+sup dbus /usr/bin/dbus-daemon --system --nofork
+sleep 1
+sup hostnamed /lib/systemd/systemd-hostnamed
+sup timedated /lib/systemd/systemd-timedated
+
+# 3) triminit 负责建 trim 库（对应 systemd 的 trim_init.service，必须先完成）
+/usr/trim/bin/triminit > $L/triminit.log 2>&1 &
+TRIMDB=0
+for i in $(seq 1 60); do
+  if [ "$(su -s /bin/sh postgres -c "psql -XtA -d postgres -c \"SELECT 1 FROM pg_database WHERE datname='trim'\"" 2>/dev/null | tr -d '[:space:]')" = "1" ]; then TRIMDB=1; break; fi
+  sleep 1
+done
+log "trim database: $TRIMDB"
+
+# 4) trim 主服务必须先起：它加载 handlers 时才会 CREATE TABLE IF NOT EXISTS（mount / users /
+#    longtoken / sysdata …）。若启动时 trim 库还不存在，handler 全部加载失败但进程不退出，
+#    后面的服务就永远查不到表（表现为登录页能开、登录报密码错误）。
+sup trim /usr/trim/bin/trim
+TABLES=0
+for i in $(seq 1 60); do
+  if [ "$(su -s /bin/sh postgres -c "psql -XtA -d trim -c \"SELECT to_regclass('public.mount')\"" 2>/dev/null | tr -d '[:space:]')" = "mount" ]; then TABLES=1; break; fi
+  sleep 1
+done
+log "trim tables: $TABLES"
+
+# 登记存储空间 1 到 fnOS 的 PostgreSQL（mount 表 + user_storage 授权）
 cat > /tmp/fnpocket-vol.sql <<'SQL'
 INSERT INTO public.mount (id, uuid, comment)
 SELECT 1, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', '存储空间1'
@@ -45,17 +73,11 @@ SELECT 1000, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 WHERE NOT EXISTS (SELECT 1 FROM public.user_storage WHERE uid = 1000 AND stor_uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0');
 SQL
 chmod 644 /tmp/fnpocket-vol.sql
-for i in $(seq 1 30); do
+for i in $(seq 1 10); do
   su -s /bin/sh postgres -c "psql -X -d trim -f /tmp/fnpocket-vol.sql" >> $L/volume.log 2>&1 && break
   sleep 1
 done
 rm -f /tmp/fnpocket-vol.sql
-
-# 系统 D-Bus + systemd 小服务：初始化向导写设备名、系统时间读写都走这里
-sup dbus /usr/bin/dbus-daemon --system --nofork
-sleep 1
-sup hostnamed /lib/systemd/systemd-hostnamed
-sup timedated /lib/systemd/systemd-timedated
 
 # 假 NetworkManager：PRoot 下真实 NM 的 netlink 走不通，用 D-Bus 服务顶替，供 network_service 读网卡/IP
 sup fakenm python3 /usr/local/sbin/fake_nm.py
@@ -64,8 +86,6 @@ sup fakenm python3 /usr/local/sbin/fake_nm.py
 export PYTHONPATH=/usr/local/lib/fnpocket
 sup bridge python3 -m fnos_bridge.service --listen 0.0.0.0:5666 --upstream-host 127.0.0.1 --upstream-port 5665 --volumes-file /usr/local/lib/fnos-container/volumes.json --allow-non-loopback
 
-/usr/trim/bin/triminit > $L/triminit.log 2>&1 &
-sup trim /usr/trim/bin/trim
 sup rpc_broker /usr/trim/bin/rpc_broker
 sleep 2
 for s in sysinfo_service network_service resmon_service usersrv filestor_service imagesrv dsmgr share_service eventlogger_service sysdiag diskpowerd trim_app_center; do

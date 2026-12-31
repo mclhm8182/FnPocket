@@ -133,6 +133,17 @@ public class LogActivity extends Activity {
             sb.append(clipTail(tailFile(boot, 16000), 8000));
             if (!sb.toString().endsWith("\n")) sb.append("\n");
         }
+        // 数据库/建表相关日志：trim 主服务启动时若拿不到 trim 库，handler 会加载失败但进程不退，
+        // 之后所有服务都查不到表（登录必失败），这两处日志能直接定位
+        String[] extra = {"usr/trim/logs/trim.log", "usr/trim/logs/triminit.log",
+                "var/log/fnpocket/trim.log", "var/log/fnpocket/triminit.log", "var/log/fnpocket/volume.log"};
+        for (String rel : extra) {
+            File ef = new File(getFilesDir(), "fnos/rootfs/" + rel);
+            if (!ef.isFile() || ef.length() == 0) continue;
+            sb.append("\n==== 容器 ").append(rel).append("（末尾部分） ====\n");
+            sb.append(clipTail(tailFile(ef, 8000), 4000));
+            if (!sb.toString().endsWith("\n")) sb.append("\n");
+        }
         // 进程状态：能直接看出主栈 / PostgreSQL 是活着还是已经退出
         sb.append("\n==== 容器进程 ====\n");
         File rm = new File(getFilesDir(), "fnos/rootfs/.fnpocket-runtime-ver");
