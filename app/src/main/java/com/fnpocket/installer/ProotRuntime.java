@@ -3,62 +3,35 @@ package com.fnpocket.installer;
 import android.content.Context;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
 
 /**
- * 从 APK assets 释放 PRoot 用户态运行时。
+ * PRoot 用户态运行时。proot / loader 随 APK 以 lib*.so 形式放在 jniLibs/arm64-v8a，
+ * Android 会把它们解压到可执行的 nativeLibraryDir。
+ *
+ * 不能像以前那样释放到 files/runtime/bin 再执行：Android 10（API 29）起系统禁止应用执行
+ * 自己私有目录里写入的文件，targetSdk 34 的 App 一跑就报
+ * “proot: Permission denied”。nativeLibraryDir 是系统认可的可执行目录。
  *
  * PRoot 用 ptrace 在普通 App 进程里模拟 chroot、mount --bind 和 UID 0，
  * 与 iDroid / Droidmony / PocketNT 的用户态内核是同一类机制：
  * 不修改系统分区、不需要 root、不需要解锁 Bootloader。
  */
 final class ProotRuntime {
-    private static final String[] BINARIES = {
-            "proot", "loader", "loader32", "libtalloc.so.2.6.0", "libandroid-shmem.so"
-    };
-
     static File binDir(Context ctx) {
-        return new File(ctx.getFilesDir(), "runtime/bin");
+        return new File(ctx.getApplicationInfo().nativeLibraryDir);
     }
 
-    /** 释放运行时二进制，返回 proot 可执行文件 */
+    /** 返回可执行的 proot（libproot.so）所在目录；文件缺失时抛异常让安装流程明确报错 */
     static File ensure(Context ctx) throws Exception {
         File dir = binDir(ctx);
-        if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建运行时目录");
-        File proot = new File(dir, "proot");
-        if (proot.isFile() && proot.canExecute()) return proot;
-
-        for (String name : BINARIES) {
-            File out = new File(dir, name);
-            try (InputStream in = ctx.getAssets().open("proot/" + name);
-                 OutputStream os = new FileOutputStream(out, false)) {
-                byte[] buf = new byte[16384];
-                int n;
-                while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
-            }
-            out.setExecutable(true, false);
-            out.setReadable(true, false);
+        File proot = new File(dir, "libproot.so");
+        File loader = new File(dir, "libproot_loader.so");
+        if (!proot.isFile() || !loader.isFile()) {
+            throw new Exception("运行时缺失：" + dir.getAbsolutePath()
+                    + " 中找不到 libproot.so / libproot_loader.so（APK 可能被拆分安装，请装完整 arm64 包）");
         }
-        // 兼容 proot 内部默认路径的符号链接
-        File libDir = new File(ctx.getFilesDir(), "runtime/lib");
-        if (!libDir.exists()) libDir.mkdirs();
-        link(new File(libDir, "libtalloc.so.2"), "libtalloc.so.2.6.0");
-        link(new File(libDir, "libandroid-shmem.so"), "libandroid-shmem.so");
-        File exec = new File(ctx.getFilesDir(), "runtime/libexec/proot");
-        if (!exec.exists()) exec.mkdirs();
-        link(new File(exec, "loader"), "../bin/loader");
-        link(new File(exec, "loader32"), "../bin/loader32");
+        proot.setReadable(true, false);
+        loader.setReadable(true, false);
         return proot;
-    }
-
-    private static void link(File link, String target) {
-        if (link.exists() || java.nio.file.Files.isSymbolicLink(link.toPath())) return;
-        try {
-            android.system.Os.symlink(target, link.getAbsolutePath());
-        } catch (Exception ignored) {
-            // 部分文件系统不支持 symlink，启动时用 LD_LIBRARY_PATH / PROOT_LOADER 兜底
-        }
     }
 }

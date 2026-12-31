@@ -10,8 +10,8 @@ android {
         applicationId 'com.fnpocket.installer'
         minSdk 26
         targetSdk 34
-        versionCode 18
-        versionName '0.5.4'
+        versionCode 19
+        versionName '0.5.5'
     }
 
     def releaseStore = rootProject.file('fnpocket-release.jks')
@@ -45,6 +45,13 @@ android {
         unitTests.returnDefaultValues = true
     }
 
+    packaging {
+        jniLibs {
+            // 必须把 lib*.so 解压到可执行的 nativeLibraryDir：Android 10+ 禁止直接 exec 应用私有目录里的文件，
+            // proot 只有作为“原生库”随 APK 安装（文件名 lib*.so）才能被执行
+            useLegacyPackaging = true
+        }
+    }
     buildFeatures {
         aidl false
         buildConfig true

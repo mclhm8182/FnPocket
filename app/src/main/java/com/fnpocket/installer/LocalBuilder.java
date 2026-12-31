@@ -358,13 +358,12 @@ final class LocalBuilder {
                 + "BIN=" + bin.getAbsolutePath() + "\n"
                 + "ROOTFS=" + rootfs.getAbsolutePath() + "\n"
                 + "export LD_LIBRARY_PATH=\"$BIN\"\n"
-                + "export PROOT_LOADER=\"$BIN/loader\"\n"
-                + "export PROOT_LOADER_32=\"$BIN/loader32\"\n"
+                + "export PROOT_LOADER=\"$BIN/libproot_loader.so\"\n"
                 + "export PROOT_TMP_DIR=\"$APP/fnos/tmp\"\n"
                 + "export PROOT_NO_SECCOMP=1\n"
                 + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
                 // 1) PostgreSQL：以 postgres(105:116) 身份单独起；兼容层负责 /proc/self/exe 与 statx/access
-                + "nohup \"$BIN/proot\" -i 105:116 -r \"$ROOTFS\" -b /proc:/proc -b /sys:/sys -b /dev:/dev -w / "
+                + "nohup \"$BIN/libproot.so\" -i 105:116 -r \"$ROOTFS\" -b /proc:/proc -b /sys:/sys -b /dev:/dev -w / "
                 + "/usr/bin/env LD_PRELOAD=/usr/lib/libfnpocket-compat.so "
                 + "FNPOCKET_SELF_EXE=/usr/lib/postgresql/15/bin/postgres "
                 + "/usr/lib/postgresql/15/bin/postgres -D /var/lib/postgresql/15/main "
@@ -376,7 +375,7 @@ final class LocalBuilder {
                 + "if [ -d /storage/emulated/0 ]; then PHONE=/storage/emulated/0; elif [ -d /sdcard ]; then PHONE=/sdcard; fi\n"
                 + "BINDS=\"-b /proc:/proc -b /sys:/sys -b /dev:/dev -b /sdcard:/sdcard -b /storage:/storage\"\n"
                 + "if [ -n \"$PHONE\" ] && [ -d \"$ROOTFS/vol1/1000/手机存储\" ]; then BINDS=\"$BINDS -b $PHONE:/vol1/1000/手机存储\"; fi\n"
-                + "nohup \"$BIN/proot\" -0 -r \"$ROOTFS\" $BINDS "
+                + "nohup \"$BIN/libproot.so\" -0 -r \"$ROOTFS\" $BINDS "
                 + "-w / /bin/bash /usr/local/sbin/fnpocket-init.sh >$APP/fnos/logs/init.log 2>&1 &\n"
                 + "echo 'fnOS 用户态容器启动中'\n";
         File f = new File(fnosDir, "start-fnos.sh");
@@ -449,6 +448,12 @@ final class LocalBuilder {
     static String start(Context ctx, DeviceInfo d, Manifest m) {
         File script = startScript(ctx);
         if (!script.isFile()) return "尚未完成安装。";
+        try {
+            // 覆盖升级后旧脚本里的运行时路径（files/runtime/bin/proot）已失效，启动前按当前版本重写一遍
+            writeStartScript(ctx, m, new File(ctx.getFilesDir(), "fnos"), rootfsDir(ctx));
+        } catch (Exception e) {
+            FnLog.w(ctx, "重写启动脚本失败：" + e.getMessage());
+        }
         syncDns(ctx);
         Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
         if (!r.ok()) {
@@ -465,6 +470,11 @@ final class LocalBuilder {
         File script = startScript(ctx);
         if (!script.isFile()) return false;
         try {
+            try {
+                Manifest m = Manifest.loadBundled(ctx);
+                writeStartScript(ctx, m, new File(ctx.getFilesDir(), "fnos"), rootfsDir(ctx));
+            } catch (Exception ignore) {
+            }
             syncDns(ctx);
             Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
             if (!r.ok()) {
@@ -498,6 +508,30 @@ final class LocalBuilder {
             }
         }
         return false;
+    }
+
+    /** 取容器最近一次启动失败的关键行（init.log / postgres.log 末尾），用于界面提示，不用翻整份日志 */
+    static String lastContainerError(Context ctx) {
+        String[] names = {"init.log", "postgres.log"};
+        File dir = new File(ctx.getFilesDir(), "fnos/logs");
+        for (String n : names) {
+            File f = new File(dir, n);
+            if (!f.isFile() || f.length() == 0) continue;
+            try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+                long start = Math.max(0, raf.length() - 2048);
+                byte[] buf = new byte[(int) (raf.length() - start)];
+                raf.seek(start);
+                raf.readFully(buf);
+                String[] lines = new String(buf, "UTF-8").split("\n");
+                for (int i = lines.length - 1; i >= 0; i--) {
+                    String t = lines[i].trim();
+                    if (t.isEmpty()) continue;
+                    return t.length() > 180 ? t.substring(0, 180) + "…" : t;
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        return "";
     }
 
     /** 等待容器内 WebUI（对外 5666 的 fnos_bridge）开始接受连接；返回是否在超时前就绪 */

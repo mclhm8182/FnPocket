@@ -26,6 +26,7 @@ public class WebUiActivity extends Activity {
     private boolean offlineShown = false;
     private long lastErrorAt = 0;
     private int waitedSec = 0;
+    private int restartTries = 0;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable retryTask = new Runnable() {
         @Override
@@ -33,14 +34,14 @@ public class WebUiActivity extends Activity {
             if (!offlineShown || isFinishing()) return;
             waitedSec++;
             updateOfflineText();
-            if (waitedSec % 4 == 0) {
-                // 容器可能被杀或没起来：后台探一次，真没进程就按现有脚本重新拉起
+            if (restartTries < 5 && waitedSec % 8 == 0) {
+                // 容器可能被杀或没起来：后台探一次，真没进程就按现有脚本重新拉起；
+                // 连续 5 次都拉不起来就停手，避免每 6 秒反复 nohup 刷屏，改为提示看日志
                 new Thread(() -> {
-                    boolean running = LocalBuilder.isContainerRunning(WebUiActivity.this);
-                    if (!running) {
-                        FnLog.w(WebUiActivity.this, "探测到 fnOS 容器未运行，尝试重新拉起");
-                        LocalBuilder.startContainerOnly(WebUiActivity.this);
-                    }
+                    if (LocalBuilder.isContainerRunning(WebUiActivity.this)) return;
+                    restartTries++;
+                    FnLog.w(WebUiActivity.this, "探测到 fnOS 容器未运行，尝试重新拉起（第 " + restartTries + " 次）");
+                    LocalBuilder.startContainerOnly(WebUiActivity.this);
                 }).start();
             }
             if (web != null) web.loadUrl(currentUrl);
@@ -266,6 +267,9 @@ public class WebUiActivity extends Activity {
         retry.setText("立即重试");
         retry.setOnClickListener(v -> {
             waitedSec = 0;
+            restartTries = 0;
+            handler.removeCallbacks(retryTask);
+            handler.postDelayed(retryTask, 1500);
             updateOfflineText();
             if (web != null) web.loadUrl(currentUrl);
         });
@@ -290,9 +294,18 @@ public class WebUiActivity extends Activity {
 
     private void updateOfflineText() {
         if (offlineDetail == null) return;
-        offlineDetail.setText("第一次启动要初始化数据库和各项服务，通常需要 30~90 秒。\n"
-                + "已等待 " + waitedSec + " 秒，正在自动重试；容器若已退出会自动重新拉起。\n"
-                + "如果一直停在这里，可点“查看运行日志”看卡在哪一步。");
+        String err = LocalBuilder.lastContainerError(this);
+        String base = "第一次启动要初始化数据库和各项服务，通常需要 30~90 秒。\n"
+                + "已等待 " + waitedSec + " 秒，正在自动重试；容器若已退出会自动重新拉起。";
+        if (restartTries >= 5) {
+            base += "\n已连续重启 " + restartTries + " 次仍未成功，已停止自动重启，请查看运行日志并导出反馈。";
+        }
+        if (err != null && !err.isEmpty()) {
+            base += "\n\n最近一次容器报错：\n" + err;
+        } else {
+            base += "\n如果一直停在这里，可点“查看运行日志”看卡在哪一步。";
+        }
+        offlineDetail.setText(base);
     }
 
     private void showOffline() {
@@ -301,6 +314,7 @@ public class WebUiActivity extends Activity {
         if (!offlineShown) {
             offlineShown = true;
             waitedSec = 0;
+            restartTries = 0;
             offline.setVisibility(View.VISIBLE);
             updateOfflineText();
             handler.removeCallbacks(retryTask);
