@@ -94,6 +94,21 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 - 上面的实测跑在宿主 x86_64 + qemu-aarch64，沙箱内没有 Android 与 arm64 内核；APK 在 arm64 真机（红米 Note 5）上的完整安装链仍需真机复测。真机需授予「所有文件访问」权限后手机存储才可读写；Android 8/9 原厂 WebView 低于 Chromium 80 时先更新 WebView。
 - 少数非关键接口（`mountmgr.task.list`、`liveupdate.check`）在无磁盘/离线环境下会返回错误，不影响桌面、设置、存储与文件管理使用。
 
+## 构建与调试（GitHub Actions）
+
+真机链路跑通之前只做**调试构建**，不发布 Release、不打 tag：`.github/workflows/android.yml` 在推送到 `master`/`main` 或手动触发（Actions → Android CI → Run workflow）时，自动跑单元测试并编译 APK，产物挂在对应运行记录的 **Artifacts** 里：
+
+- `FnPocket-debug-apk-<运行号>`：APK，文件名 `FnPocket-v0.6.3-b27-run<N>.apk`，签名沿用手机上的调试签名（见下），可以直接覆盖旧版本安装；
+- `FnPocket-test-report-<运行号>`：单元测试报告（失败时可下载查看）。
+
+签名密钥不再进仓库，改为存到仓库的 Actions Secret：在仓库 `Settings → Secrets and variables → Actions → New repository secret` 新建 `FNPOCKET_KEYSTORE_B64`，值是本地 `fnpocket-release.jks` 的 base64（macOS：`base64 -i fnpocket-release.jks | tr -d '\n'`；Linux：`base64 -w0 fnpocket-release.jks`）。工作流会在编译前把它还原成 `fnpocket-release.jks`，因此产出的 APK 与本地构建同签名、可覆盖安装；没配 Secret 时会退回 debug 签名并给出警告，只能全新安装。
+
+本地等效命令：
+
+```bash
+./gradlew testReleaseUnitTest assembleRelease
+```
+
 ## 目录结构
 
 ```text

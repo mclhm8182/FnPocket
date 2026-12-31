@@ -1,0 +1,85 @@
+name: Android CI
+
+# 仅用于调试构建：每次推送自动编译 APK 并上传为 Actions 产物（artifact），
+# 不创建 Release、不打 tag。真机验证跑通后再另行发布正式版本。
+on:
+  push:
+    branches: [ master, main ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platforms;android-34 build-tools;34.0.0 platform-tools'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Restore debug signing keystore
+        env:
+          KEYSTORE_B64: ${{ secrets.FNPOCKET_KEYSTORE_B64 }}
+        run: |
+          if [ -n "$KEYSTORE_B64" ]; then
+            printf '%s' "$KEYSTORE_B64" | base64 -d > fnpocket-release.jks
+            echo "signing keystore restored from repository secret"
+          else
+            echo "::warning::FNPOCKET_KEYSTORE_B64 未配置，本次将用 debug 签名（不能覆盖安装已装版本）"
+          fi
+
+      - name: Make gradlew executable
+        run: chmod +x gradlew
+
+      - name: Unit tests
+        run: ./gradlew testReleaseUnitTest --no-daemon --stacktrace
+
+      - name: Build APK
+        run: ./gradlew assembleRelease --no-daemon --stacktrace
+
+      - name: Collect APK
+        run: |
+          mkdir -p out
+          ls -l app/build/outputs/apk/release/
+          APK=$(ls app/build/outputs/apk/release/*.apk | head -1)
+          VERSION=$(grep -oP "versionName\s+['\"]\K[^'\"]+" app/build.gradle | head -1)
+          CODE=$(grep -oP "versionCode\s+\K[0-9]+" app/build.gradle | head -1)
+          cp "$APK" "out/FnPocket-v${VERSION}-b${CODE}-run${GITHUB_RUN_NUMBER}.apk"
+          ls -l out
+
+      - name: Verify signature
+        run: |
+          APKSIGNER=$(ls "$ANDROID_SDK_ROOT"/build-tools/*/apksigner | tail -1)
+          "$APKSIGNER" verify --print-certs out/*.apk | head -5
+
+      - name: Upload APK (artifact, not a release)
+        uses: actions/upload-artifact@v4
+        with:
+          name: FnPocket-debug-apk-${{ github.run_number }}
+          path: out/*.apk
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload unit test report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: FnPocket-test-report-${{ github.run_number }}
+          path: app/build/reports/tests/testReleaseUnitTest
+          if-no-files-found: ignore
+          retention-days: 7
