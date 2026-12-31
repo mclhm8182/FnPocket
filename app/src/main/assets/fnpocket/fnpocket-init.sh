@@ -72,30 +72,41 @@ log "trim database: $TRIMDB"
 AU="${FNPOCKET_USER:-admin}"
 AP="${FNPOCKET_PASS:-}"
 if [ -n "$AP" ]; then
-  if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
-    /usr/trim/bin/useradd -m -u 1000 -g 1000 -s /bin/bash -c "Administrator" "$AU" >> $L/account.log 2>&1
-    if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
-      log "useradd 未生效，手工写入 passwd"
-      echo "$AU:x:1000:1000:Administrator:/home/$AU:/bin/bash" >> /etc/passwd
-    fi
-  fi
-  mkdir -p "/home/$AU" 2>/dev/null
-  chown 1000:1000 "/home/$AU" 2>/dev/null
-  grep -q "^$AU:" /etc/shadow 2>/dev/null || echo "$AU:!:$(( $(date +%s) / 86400 )):0:99999:7:::" >> /etc/shadow
   HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-  setpw=0
+  pre=0
   case "$HASH" in
-    ""|\!*|\**) setpw=1 ;;
-    *) setpw=0 ;;
+    '$6$'*) pre=1 ;;
   esac
-  if [ "$setpw" = 1 ]; then
-    echo "$AU:$AP" | /usr/sbin/chpasswd >> $L/account.log 2>&1
+  if grep -q "^$AU:" /etc/passwd 2>/dev/null && [ "$pre" = 1 ]; then
+    # v0.6.5 起账号由 App 在启动容器前用 Java 直接写入（AccountSetup + CryptSha512），
+    # 不再依赖 PRoot 假 root 下跑 useradd/chpasswd；这里只核对并记录，改由 Java 侧负责。
+    log "admin account: $AU 已由 App 预置（passwd 有账号、shadow 为 $6$ 哈希），跳过 useradd/chpasswd"
+  else
+    log "admin account: 未预置，走容器内 useradd/chpasswd 兜底"
+    if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
+      /usr/trim/bin/useradd -m -u 1000 -g 1000 -s /bin/bash -c "Administrator" "$AU" >> $L/account.log 2>&1
+      if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
+        log "useradd 未生效，手工写入 passwd"
+        echo "$AU:x:1000:1000:Administrator:/home/$AU:/bin/bash" >> /etc/passwd
+      fi
+    fi
+    mkdir -p "/home/$AU" 2>/dev/null
+    chown 1000:1000 "/home/$AU" 2>/dev/null
+    grep -q "^$AU:" /etc/shadow 2>/dev/null || echo "$AU:!:$(( $(date +%s) / 86400 )):0:99999:7:::" >> /etc/shadow
     HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-    still=0
-    case "$HASH" in ""|\!*|\**) still=1 ;; esac
-    if [ "$still" = 1 ]; then
-      # 兜底：用 rootfs 自带 python3 生成密码哈希直接写 shadow
-      python3 - "$AU" "$AP" >> $L/account.log 2>&1 <<'PYEOF'
+    setpw=0
+    case "$HASH" in
+      ""|\!*|\**) setpw=1 ;;
+      *) setpw=0 ;;
+    esac
+    if [ "$setpw" = 1 ]; then
+      echo "$AU:$AP" | /usr/sbin/chpasswd >> $L/account.log 2>&1
+      HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+      still=0
+      case "$HASH" in ""|\!*|\**) still=1 ;; esac
+      if [ "$still" = 1 ]; then
+        # 兜底：用 rootfs 自带 python3 生成密码哈希直接写 shadow
+        python3 - "$AU" "$AP" >> $L/account.log 2>&1 <<'PYEOF'
 import crypt, sys
 u, p = sys.argv[1], sys.argv[2]
 h = crypt.crypt(p, crypt.mksalt(crypt.METHOD_SHA512))
@@ -109,9 +120,12 @@ for i, ln in enumerate(lines):
 open('/etc/shadow', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
 print('shadow hash set via python3 for', u)
 PYEOF
-      HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+        HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+      fi
     fi
   fi
+  mkdir -p "/home/$AU" 2>/dev/null
+  chown 1000:1000 "/home/$AU" 2>/dev/null
   # 加入 Administrators 组：gpasswd 在 PRoot 里创建 /etc/group.lock 会报 ENOENT，
   # 所以直接改写已有的 /etc/group 与 /etc/gshadow（只截断重写，不在 /etc 下新建文件）
   python3 - "$AU" >> $L/account.log 2>&1 <<'PYEOF'

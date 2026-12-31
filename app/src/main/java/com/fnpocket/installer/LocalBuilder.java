@@ -111,6 +111,7 @@ final class LocalBuilder {
         FnLog.i(ctx, "部署兼容层 / 服务守护 / 网络与显示适配");
         ProotRuntime.ensure(ctx);
         deployRuntime(ctx, rootfs);
+        AccountSetup.ensureAdmin(ctx, rootfs);
         FnLog.i(ctx, "适配端口 5666 / 15667 与访问码应答");
         writeStartScript(ctx, m, fnosDir, rootfs);
 
@@ -532,6 +533,8 @@ final class LocalBuilder {
             FnLog.w(ctx, "重写启动脚本失败：" + e.getMessage());
         }
         syncRuntime(ctx, rootfsDir(ctx));
+        // 管理员账号由 App 直接写进 rootfs，必须在 PRoot 起来、trim 缓存 passwd 之前完成
+        AccountSetup.ensureAdmin(ctx, rootfsDir(ctx));
         syncDns(ctx);
         Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
         if (!r.ok()) {
@@ -554,6 +557,7 @@ final class LocalBuilder {
             } catch (Exception ignore) {
             }
             syncRuntime(ctx, rootfsDir(ctx));
+            AccountSetup.ensureAdmin(ctx, rootfsDir(ctx));
             syncDns(ctx);
             Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
             if (!r.ok()) {

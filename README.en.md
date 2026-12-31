@@ -73,7 +73,7 @@ Everything except the login path was verified by booting the official rootfs on 
 | **App center** | Works | Official and community apps; manual `.fpk` install (FnVista tested) |
 | **LAN access** | Works | `http://<phone-ip>:5666`, same backend as the in-app WebView |
 | **System install (download / verify / unpack)** | In bring-up | Download, MD5 check and the bundled tar extractor pass on hardware; the full boot chain is being verified |
-| **Signing in to the desktop** | In bring-up | v0.6.3 fixes the admin account and login cache order; awaiting hardware confirmation |
+| **Signing in to the desktop** | In bring-up | Since v0.6.5 the admin account is written by the app before the container starts (Java-computed `$6$` hash) instead of useradd/chpasswd inside PRoot; awaiting hardware confirmation |
 | **Docker, hardware transcoding, real disk management** | Not supported | PRoot has no kernel mounts or hardware passthrough |
 
 ## Requirements
@@ -92,7 +92,7 @@ The in-app setup guide checks these automatically, and failed checks say what is
 
 ## Getting started
 
-1. Download [releases/FnPocket-v0.6.3.apk](releases/FnPocket-v0.6.3.apk), install it and open it (Android 8.0+, arm64-v8a).
+1. Download [releases/FnPocket-v0.6.5.apk](releases/FnPocket-v0.6.5.apk), install it and open it (Android 8.0+, arm64-v8a).
 2. Follow the three steps on the welcome screen:
    - **Check device:** processor, system version, kernel, memory, storage, battery.
    - **Account and storage:** the fnOS account (user `admin`, a random 12-character password, copyable), a storage size on the slider, and the permission rows turned green.
