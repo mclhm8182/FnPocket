@@ -9,6 +9,7 @@
 #include <sys/sysmacros.h>
 #include <sys/socket.h>
 #include <sys/shm.h>
+#include <sys/file.h>
 #include <sys/ipc.h>
 #include <sys/mman.h>
 #include <fcntl.h>
@@ -187,12 +188,21 @@ int getsockopt(int sockfd, int level, int optname, void *optval, socklen_t *optl
  * 这里用 rootfs 内 /tmp 下的 mmap 共享文件模拟 shmget/shmat/shmdt/shmctl：
  * 有 key 的段以 key 命名文件，IPC_PRIVATE 用 pid+序号；IPC_RMID 即 unlink，
  * 已映射的进程不受影响。同时把 POSIX 命名共享内存（glibc 的 /dev/shm）
- * 重定向到同一目录，避免 Android 没有 /dev/shm 导致 dynamic_shared_memory 失败。 */
+ * 重定向到同一目录，避免 Android 没有 /dev/shm 导致 dynamic_shared_memory 失败。
+ *
+ * 段目录由 FNPOCKET_SHM_DIR 指定，启动脚本按“本次启动”生成独立目录。
+ * 这样上一代容器残留的 postgres 进程（旧目录里的段）永远不会和新一代撞 key，
+ * 否则 PostgreSQL 会看到旧段仍被旧进程附着，直接
+ * FATAL: pre-existing shared memory block ... is still in use 退出。
+ *
+ * 每个段用同名的 .lock 文件 + flock 记录“当前是否有进程附着”：
+ * shmat 持共享锁，shmdt/进程退出自动释放；shmctl(IPC_STAT) 试加独占锁，
+ * 加不到说明还有进程附着（nattch=1），这样 PostgreSQL 的过期段回收逻辑才正确。 */
 #define FNP_SHM_MAX 128
 #define FNP_MAP_MAX 128
 
 struct fnp_shm_ent { int id; };
-struct fnp_map_ent { void *addr; size_t size; };
+struct fnp_map_ent { void *addr; size_t size; int lockfd; };
 static struct fnp_shm_ent fnp_shms[FNP_SHM_MAX];
 static int fnp_shm_cnt = 0;
 static struct fnp_map_ent fnp_maps[FNP_MAP_MAX];
@@ -214,6 +224,32 @@ static void fnp_shm_path(int id, char *out, size_t n) {
     char d[160];
     fnp_shm_dir(d, sizeof d);
     snprintf(out, n, "%s/%s%d", d, (id >= 0x40000000) ? "p" : "k", id);
+}
+
+static int fnp_shm_lock_open(const char *path, int exclusive, int wait) {
+    char lp[260];
+    int fd;
+    snprintf(lp, sizeof lp, "%s.lock", path);
+    fd = open(lp, O_RDWR | O_CREAT, 0666);
+    if (fd < 0) return -1;
+    if (flock(fd, (exclusive ? LOCK_EX : LOCK_SH) | (wait ? 0 : LOCK_NB)) == 0) return fd;
+    close(fd);
+    return -1;
+}
+
+static int fnp_shm_attached(const char *path) {
+    char lp[260];
+    int fd;
+    snprintf(lp, sizeof lp, "%s.lock", path);
+    fd = open(lp, O_RDWR);
+    if (fd < 0) return 0;
+    if (flock(fd, LOCK_EX | LOCK_NB) == 0) {
+        flock(fd, LOCK_UN);
+        close(fd);
+        return 0;
+    }
+    close(fd);
+    return 1;
 }
 
 static int fnp_shm_track(int id) {
@@ -275,22 +311,30 @@ int shmget(key_t key, size_t size, int shmflg) {
 void *shmat(int shmid, const void *shmaddr, int shmflg) {
     char path[220];
     struct stat st;
-    int fd, prot;
+    int fd, prot, lockfd;
     void *p;
 
     fnp_shm_path(shmid, path, sizeof path);
     fd = open(path, (shmflg & SHM_RDONLY) ? O_RDONLY : O_RDWR);
-    if (fd < 0) return (void *)-1;
+    if (fd < 0) {
+        /* 段已消失时按 Linux 习惯报 EINVAL：PostgreSQL 会当成“没有这个段”而非故障 */
+        if (errno == ENOENT) errno = EINVAL;
+        return (void *)-1;
+    }
     if (fstat(fd, &st) != 0) { int e = errno; close(fd); errno = e; return (void *)-1; }
     prot = PROT_READ | ((shmflg & SHM_RDONLY) ? 0 : PROT_WRITE);
     p = mmap((void *)shmaddr, st.st_size > 0 ? (size_t)st.st_size : 4096,
              prot, MAP_SHARED, fd, 0);
     close(fd);
     if (p == MAP_FAILED) return (void *)-1;
+    lockfd = fnp_shm_lock_open(path, 0, 1);
     if (fnp_map_cnt < FNP_MAP_MAX) {
         fnp_maps[fnp_map_cnt].addr = p;
         fnp_maps[fnp_map_cnt].size = st.st_size > 0 ? (size_t)st.st_size : 4096;
+        fnp_maps[fnp_map_cnt].lockfd = lockfd;
         fnp_map_cnt++;
+    } else if (lockfd >= 0) {
+        close(lockfd);
     }
     return p;
 }
@@ -299,7 +343,9 @@ int shmdt(const void *shmaddr) {
     for (int i = 0; i < fnp_map_cnt; i++) {
         if (fnp_maps[i].addr == shmaddr) {
             size_t sz = fnp_maps[i].size;
+            int lfd = fnp_maps[i].lockfd;
             fnp_maps[i] = fnp_maps[--fnp_map_cnt];
+            if (lfd >= 0) close(lfd);
             if (munmap((void *)shmaddr, sz) != 0) return -1;
             return 0;
         }
@@ -318,9 +364,13 @@ int shmctl(int shmid, int cmd, struct shmid_ds *buf) {
         }
         return 0;
     }
-    if (cmd == IPC_STAT) {
+    if (cmd == IPC_STAT || cmd == 13 /* SHM_STAT */) {
         struct stat st;
-        if (stat(path, &st) != 0) return -1;
+        if (stat(path, &st) != 0) {
+            /* 段不存在时报 EINVAL（不是 ENOENT），PostgreSQL 才会识别为“已消失” */
+            errno = EINVAL;
+            return -1;
+        }
         if (!buf) { errno = EFAULT; return -1; }
         memset(buf, 0, sizeof(*buf));
         buf->shm_segsz = st.st_size;
@@ -328,7 +378,7 @@ int shmctl(int shmid, int cmd, struct shmid_ds *buf) {
         buf->shm_dtime = st.st_ctime;
         buf->shm_ctime = st.st_ctime;
         buf->shm_cpid = (pid_t)st.st_uid;
-        buf->shm_nattch = 1;
+        buf->shm_nattch = fnp_shm_attached(path) ? 1 : 0;
         buf->shm_perm.__key = shmid;
         buf->shm_perm.mode = (mode_t)(st.st_mode & 0777);
         return 0;

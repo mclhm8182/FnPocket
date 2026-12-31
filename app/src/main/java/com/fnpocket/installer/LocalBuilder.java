@@ -423,8 +423,17 @@ final class LocalBuilder {
                 + "export PROOT_NO_SECCOMP=1\n"
                 + "export TZ=Asia/Shanghai\n"
                 + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
-                // 上次运行残留的共享内存文件（Android 无 SysV IPC，由兼容层用 /tmp 文件模拟）先清掉，避免旧段被当成仍在使用的段
-                + "rm -rf \"$ROOTFS/tmp/.fnpocket-shm\" 2>/dev/null\n"
+                // 先停掉上一次的容器进程（主栈与 PostgreSQL），否则新旧两代同时跑会抢数据库与共享内存
+                + "for pf in \"$APP/fnos/logs/init.pid\" \"$APP/fnos/logs/postgres.pid\"; do\n"
+                + "  [ -f \"$pf\" ] && kill -9 \"$(cat \"$pf\" 2>/dev/null)\" 2>/dev/null\n"
+                + "done\n"
+                + "pkill -9 -f \"libproot.so.*$ROOTFS\" 2>/dev/null\n"
+                + "pkill -9 -f \"postgresql/15/bin/postgres\" 2>/dev/null\n"
+                + "pkill -9 -f \"fnpocket-init.sh\" 2>/dev/null\n"
+                + "sleep 1\n"
+                // 共享内存目录按本次启动隔离：旧目录里的遗留段不会再被新 postgres 当成“仍在使用的段”
+                + "export FNPOCKET_SHM_DIR=\"/tmp/.fnpocket-shm-$(date +%s)-$$\"\n"
+                + "rm -rf \"$ROOTFS\"/tmp/.fnpocket-shm* 2>/dev/null\n"
                 // 1) PostgreSQL：以 postgres(105:116) 身份单独起；兼容层负责 /proc/self/exe、statx/access 与 SysV 共享内存仿真
                 + "nohup \"$BIN/libproot.so\" -i 105:116 -r \"$ROOTFS\" -b /proc:/proc -b /sys:/sys -b /dev:/dev -w / "
                 + "/usr/bin/env LD_PRELOAD=/usr/lib/libfnpocket-compat.so "

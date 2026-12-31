@@ -44,12 +44,25 @@ sup hostnamed /lib/systemd/systemd-hostnamed
 sup timedated /lib/systemd/systemd-timedated
 
 # 3) triminit 负责建 trim 库（对应 systemd 的 trim_init.service，必须先完成）
+trimdb_ready(){
+  [ "$(su -s /bin/sh postgres -c "psql -XtA -d postgres -c \"SELECT 1 FROM pg_database WHERE datname='trim'\"" 2>/dev/null | tr -d '[:space:]')" = "1" ]
+}
 /usr/trim/bin/triminit > $L/triminit.log 2>&1 &
 TRIMDB=0
-for i in $(seq 1 60); do
-  if [ "$(su -s /bin/sh postgres -c "psql -XtA -d postgres -c \"SELECT 1 FROM pg_database WHERE datname='trim'\"" 2>/dev/null | tr -d '[:space:]')" = "1" ]; then TRIMDB=1; break; fi
+for i in $(seq 1 40); do
+  if trimdb_ready; then TRIMDB=1; break; fi
   sleep 1
 done
+# triminit 在容器里会卡在 chattr /fs、machineid 之类的系统调用上提前退出，建库不一定成功；
+# 兜底直接建一个空的 trim 库，后面的 trim 主服务会用 CREATE TABLE IF NOT EXISTS 补齐所有表
+if [ "$TRIMDB" != 1 ] && [ "$PGOK" = 1 ]; then
+  log "triminit 未建出 trim 库，改由脚本直接创建"
+  su -s /bin/sh postgres -c "psql -X -d postgres -c 'CREATE DATABASE trim'" >> $L/triminit.log 2>&1
+  for i in $(seq 1 15); do
+    if trimdb_ready; then TRIMDB=1; break; fi
+    sleep 1
+  done
+fi
 log "trim database: $TRIMDB"
 
 # 4) trim 主服务必须先起：它加载 handlers 时才会 CREATE TABLE IF NOT EXISTS（mount / users /
