@@ -112,11 +112,39 @@ final class LocalBuilder {
      * 网关、数据库、网络服务、系统 D-Bus 这些小部件随 APK 一起下发到 rootfs：
      * libfnpocket-compat.so 兼容层、fnpocket-init.sh 服务守护、fake_nm.py 假 NetworkManager、
      * pydbus（假 NM 用的 python3-dbus）。
+     * 存储空间：perm_access/volume_semantics 兼容层（trimfs 权限与回收站语义）、
+     * volumes.json 卷声明、fnos_bridge 存储元数据桥（nginx 让出 5666 后对外服务）。
      */
     private static void deployRuntime(Context ctx, File rootfs) throws Exception {
         File lib = new File(rootfs, "usr/lib");
         if (!lib.isDirectory() && !lib.mkdirs()) throw new Exception("rootfs 缺少 usr/lib");
         copyAsset(ctx, "fnpocket/libfnpocket-compat.so", new File(lib, "libfnpocket-compat.so"));
+        copyAsset(ctx, "fnpocket/perm_access.so", new File(lib, "perm_access.so"));
+        copyAsset(ctx, "fnpocket/volume_semantics.so", new File(lib, "volume_semantics.so"));
+
+        // 虚拟存储卷声明 + 元数据桥（Python 包，放 usr/local/lib/fnpocket/fnos_bridge）
+        File container = new File(rootfs, "usr/local/lib/fnos-container");
+        if (!container.isDirectory()) container.mkdirs();
+        // 卷声明：名称/挂载点/固定 UUID + 用户在安装前选定的容量上限（默认 8 GB）
+        writeText(new File(container, "volumes.json"),
+                "[{\"name\":\"存储空间1\",\"mount\":\"/vol1\","
+                        + "\"uuid\":\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\","
+                        + "\"quotaGb\":" + Prefs.storeGb(ctx) + "}]");
+        File bridge = new File(rootfs, "usr/local/lib/fnpocket/fnos_bridge");
+        if (!bridge.isDirectory() && !bridge.mkdirs()) throw new Exception("无法创建 fnos_bridge 目录");
+        for (String f : ctx.getAssets().list("fnpocket/fnos_bridge")) {
+            copyAsset(ctx, "fnpocket/fnos_bridge/" + f, new File(bridge, f));
+        }
+
+        // 安装阶段就预置默认存储空间 1 的卷目录（rootfs 私有目录，占用手机内部存储空间），
+        // 首次启动时 fnpocket-init.sh 自动补属主/权限并向 fnOS 库登记卷，用户进入系统即可直接使用。
+        File volRoot = new File(rootfs, "vol1/1000");
+        File trash = new File(volRoot, ".@#local/trash");
+        if (!trash.isDirectory() && !trash.mkdirs()) throw new Exception("无法创建存储空间 1 目录");
+        // 手机存储挂载点：启动时把手机的 /sdcard（相册、下载、文档）bind 到这里，
+        // 飞牛文件管理里“我的文件/手机存储”即手机真实存储。
+        File phoneDir = new File(volRoot, "手机存储");
+        if (!phoneDir.isDirectory()) phoneDir.mkdirs();
 
         File sbin = new File(rootfs, "usr/local/sbin");
         if (!sbin.isDirectory()) sbin.mkdirs();
@@ -152,15 +180,14 @@ final class LocalBuilder {
     }
 
     /**
-     * 写 fnOS 网关端口配置：HTTP 5666，HTTPS 15667，关闭 80/443 跳转。
-     * App 进程没有绑定 1024 以下端口的权限，而 nginx 启动时会按这份配置重新生成 listen，
-     * 所以把 https 端口和高位跳转都挪开，只留下 5666 一个入口。
+     * 写 fnOS 网关端口配置：nginx 听 5665（容器内），对外 5666 由存储元数据桥监听并转发到 5665。
+     * HTTPS 15667 只留占位，关闭 80/443 跳转；App 进程没有绑定 1024 以下端口的权限。
      */
     private static void writeGatewayConf(File rootfs) throws Exception {
         File etc = new File(rootfs, "usr/trim/etc");
         if (!etc.isDirectory()) etc.mkdirs();
         writeText(new File(etc, "network_gateway_setting.conf"),
-                "{\"schema\":{\"http\":{\"port\":5666},\"https\":{\"port\":15667}},"
+                "{\"schema\":{\"http\":{\"port\":5665},\"https\":{\"port\":15667}},"
                         + "\"force_https\":false,\"redirect\":false}");
         writeText(new File(etc, "network_gateway_cert.conf"), "[]");
     }
@@ -228,8 +255,12 @@ final class LocalBuilder {
                 + "-c config_file=/etc/postgresql/15/main/postgresql.conf "
                 + ">$APP/fnos/logs/postgres.log 2>&1 &\n"
                 // 2) 主服务栈：root 身份跑 fnpocket-init.sh，按依赖拉起全部 fnOS 服务并保活
-                + "nohup \"$BIN/proot\" -0 -r \"$ROOTFS\" "
-                + "-b /proc:/proc -b /sys:/sys -b /dev:/dev -b /sdcard:/sdcard -b /storage:/storage "
+                // 手机存储共享：把手机 /sdcard 挂到 /vol1/1000/手机存储，飞牛里直接读写相册、下载等文件
+                + "PHONE=\"\"\n"
+                + "if [ -d /storage/emulated/0 ]; then PHONE=/storage/emulated/0; elif [ -d /sdcard ]; then PHONE=/sdcard; fi\n"
+                + "BINDS=\"-b /proc:/proc -b /sys:/sys -b /dev:/dev -b /sdcard:/sdcard -b /storage:/storage\"\n"
+                + "if [ -n \"$PHONE\" ] && [ -d \"$ROOTFS/vol1/1000/手机存储\" ]; then BINDS=\"$BINDS -b $PHONE:/vol1/1000/手机存储\"; fi\n"
+                + "nohup \"$BIN/proot\" -0 -r \"$ROOTFS\" $BINDS "
                 + "-w / /bin/bash /usr/local/sbin/fnpocket-init.sh >$APP/fnos/logs/init.log 2>&1 &\n"
                 + "echo 'fnOS 用户态容器启动中'\n";
         File f = new File(fnosDir, "start-fnos.sh");

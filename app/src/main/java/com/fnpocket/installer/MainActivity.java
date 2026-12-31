@@ -13,9 +13,11 @@ import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Environment;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.PowerManager;
+import android.os.StatFs;
 import android.provider.Settings;
 import android.text.InputType;
 import android.view.Gravity;
@@ -23,11 +25,13 @@ import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
+import java.util.Locale;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -38,6 +42,7 @@ import java.io.OutputStream;
 public class MainActivity extends Activity {
     private static final int REQ_LOCAL = 1001;
     private static final int REQ_NOTIFY = 1002;
+    private static final int REQ_PHONE = 1003;
 
     private static final int MP = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WC = LinearLayout.LayoutParams.WRAP_CONTENT;
@@ -57,6 +62,7 @@ public class MainActivity extends Activity {
     private TextView rowNotifyState;
     private TextView rowKeepState;
     private TextView rowBatteryState;
+    private TextView rowPhoneState;
     private TextView btnMain;
     private TextView btnOpen;
     private TextView btnLocal;
@@ -176,12 +182,125 @@ public class MainActivity extends Activity {
             show.setText(passVisible ? "隐藏密码" : "显示密码");
         });
 
+        // ①.5 存储空间大小：读取手机真实可用空间，用滑动条按 4/8/16/32 GB 档位选择
+        LinearLayout storeCard = card("#FFFFFF");
+        storeCard.addView(sectionTitle("存储空间", "从手机剩余空间里划一块给飞牛系统，进入系统即是一个可用的存储空间"), lp(MP, WC));
+
+        final int[] storeChoices = {4, 8, 16, 32};
+        double freeGb = 0;
+        try {
+            StatFs sf = new StatFs(getFilesDir().getAbsolutePath());
+            freeGb = sf.getAvailableBytes() / 1073741824.0;
+        } catch (Exception ignore) {
+        }
+        // 手机可用空间决定可选上限：超过剩余空间的档位置灰不可选
+        int maxIdx = 0;
+        for (int i = 0; i < storeChoices.length; i++) {
+            if (storeChoices[i] <= freeGb) maxIdx = i;
+        }
+        int selIdx = 1;
+        for (int i = 0; i < storeChoices.length; i++) {
+            if (storeChoices[i] == Prefs.storeGb(this)) selIdx = i;
+        }
+        if (selIdx > maxIdx) selIdx = maxIdx;
+
+        final int selMax = maxIdx;
+        LinearLayout valueRow = new LinearLayout(this);
+        valueRow.setOrientation(LinearLayout.HORIZONTAL);
+        valueRow.setGravity(Gravity.CENTER_VERTICAL);
+        valueRow.setPadding(0, dp(12), 0, 0);
+        TextView freeTv = new TextView(this);
+        freeTv.setTextSize(12);
+        freeTv.setTextColor(GRAY);
+        freeTv.setText(String.format(Locale.US, "手机可用 %.1f GB", freeGb));
+        valueRow.addView(freeTv, new LinearLayout.LayoutParams(0, WC, 1f));
+        final TextView valueTv = new TextView(this);
+        valueTv.setTextSize(20);
+        valueTv.setTextColor(BLUE);
+        valueTv.setTypeface(null, Typeface.BOLD);
+        valueRow.addView(valueTv, lp(WC, WC));
+        storeCard.addView(valueRow, lp(MP, WC));
+
+        final SeekBar slider = new SeekBar(this);
+        slider.setMax(storeChoices.length - 1);
+        slider.setProgress(selIdx);
+        slider.setPadding(0, dp(6), 0, dp(2));
+        if (Build.VERSION.SDK_INT >= 21) {
+            slider.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
+            slider.setThumbTintList(android.content.res.ColorStateList.valueOf(BLUE));
+        }
+        storeCard.addView(slider, lp(MP, WC));
+
+        // 滑动节点刻度：4 / 8 / 16 / 32 GB
+        LinearLayout tickRow = new LinearLayout(this);
+        tickRow.setOrientation(LinearLayout.HORIZONTAL);
+        final TextView[] ticks = new TextView[storeChoices.length];
+        for (int i = 0; i < storeChoices.length; i++) {
+            TextView tick = new TextView(this);
+            tick.setText(storeChoices[i] + " GB");
+            tick.setTextSize(11);
+            tick.setGravity(Gravity.CENTER);
+            tick.setTag(storeChoices[i]);
+            tickRow.addView(tick, new LinearLayout.LayoutParams(0, WC, 1f));
+            ticks[i] = tick;
+        }
+        storeCard.addView(tickRow, lp(MP, WC));
+
+        TextView storeNote = new TextView(this);
+        storeNote.setTextSize(11);
+        storeNote.setTextColor(Color.parseColor("#9CA3AF"));
+        storeNote.setPadding(0, dp(8), 0, 0);
+        storeNote.setText(freeGb < storeChoices[0]
+                ? "手机可用空间不足 4 GB，清理后再安装体验更好"
+                : "滑动选择，默认 8 GB；灰色档位超过手机当前可用空间");
+        storeCard.addView(storeNote, lp(MP, WC));
+
+        root.addView(storeCard, cardLp());
+
+        final int[] curIdx = {selIdx};
+        final Runnable renderStore = new Runnable() {
+            @Override
+            public void run() {
+                int idx = curIdx[0];
+                valueTv.setText(storeChoices[idx] + " GB");
+                for (int i = 0; i < ticks.length; i++) {
+                    boolean usable = i <= selMax;
+                    boolean on = i == idx;
+                    ticks[i].setTextColor(on ? BLUE : (usable ? GRAY : Color.parseColor("#D1D5DB")));
+                    ticks[i].setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
+                }
+            }
+        };
+        slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            @Override
+            public void onProgressChanged(SeekBar seekBar, int progress, boolean fromUser) {
+                if (progress > selMax) {
+                    seekBar.setProgress(selMax);
+                    return;
+                }
+                curIdx[0] = progress;
+                Prefs.setStoreGb(MainActivity.this, storeChoices[progress]);
+                renderStore.run();
+            }
+
+            @Override
+            public void onStartTrackingTouch(SeekBar seekBar) {
+            }
+
+            @Override
+            public void onStopTrackingTouch(SeekBar seekBar) {
+            }
+        });
+        renderStore.run();
+        Prefs.setStoreGb(this, storeChoices[selIdx]);
+
         // ② 权限
         LinearLayout permCard = card("#FFFFFF");
         permCard.addView(sectionTitle("运行权限", "保持后台常驻，锁屏不中断"), lp(MP, WC));
         rowNotifyState = permRow(permCard, "通知权限", "用于显示常驻运行通知", this::askNotify);
         rowKeepState = permRow(permCard, "后台保活", "前台服务 + 唤醒锁", this::toggleKeepAlive);
         rowBatteryState = permRow(permCard, "电池优化", "设为不限制，避免被系统回收", this::askBattery);
+        rowPhoneState = permRow(permCard, "手机存储共享", "相册、下载等手机文件出现在飞牛“存储空间 1/手机存储”", this::askPhoneStorage);
         root.addView(permCard, cardLp());
 
         // ③ 设备检查
@@ -417,6 +536,36 @@ public class MainActivity extends Activity {
         }
         rowBatteryState.setText(battery ? "不限制" : "去设置");
         rowBatteryState.setTextColor(battery ? GREEN : BLUE);
+
+        boolean phone = hasPhoneStorage();
+        rowPhoneState.setText(phone ? "已授权" : "去授权");
+        rowPhoneState.setTextColor(phone ? GREEN : BLUE);
+    }
+
+    /** Android 11+ 需要“所有文件访问权限”，低版本只需读外部存储。 */
+    private boolean hasPhoneStorage() {
+        if (Build.VERSION.SDK_INT >= 30) return Environment.isExternalStorageManager();
+        return checkSelfPermission("android.permission.READ_EXTERNAL_STORAGE")
+                == android.content.pm.PackageManager.PERMISSION_GRANTED;
+    }
+
+    private void askPhoneStorage() {
+        if (Build.VERSION.SDK_INT >= 30) {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_ALL_FILES_ACCESS_PERMISSION,
+                        Uri.parse("package:" + getPackageName())));
+            } catch (Exception e) {
+                try {
+                    startActivity(new Intent(Settings.ACTION_MANAGE_ALL_FILES_ACCESS_PERMISSION));
+                } catch (Exception ignored) {
+                    Toast.makeText(this, "请在系统设置中允许访问所有文件", Toast.LENGTH_SHORT).show();
+                }
+            }
+        } else {
+            requestPermissions(new String[]{
+                    "android.permission.READ_EXTERNAL_STORAGE",
+                    "android.permission.WRITE_EXTERNAL_STORAGE"}, REQ_PHONE);
+        }
     }
 
     private void askNotify() {

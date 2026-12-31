@@ -1,13 +1,15 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.3.1.apk`（约 468 KB，含兼容层、服务守护与假 NetworkManager 所需的小文件）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.4.0.apk`（约 676 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥与兼容层）。
 
 ## 使用流程
 
 1. 打开即自检：arm64-v8a、Android 版本、Linux 内核、内存、可用存储、电量、运行环境。
-2. 点「一键安装 fnOS」后自动执行六步：检查镜像 → 下载 fnOS → 校验完整性 → 解包部署 → 适配 Android → 启动后台。
-3. 也可点「导入本地系统包」，从手机文件管理器选已下载的官方 `TRIMFS.TGZ`，跳过下载、校验 MD5 后直接部署。
-4. 完成后点「打开飞牛后台」，App 内嵌全屏 WebView 打开 `http://127.0.0.1:5666`（fnOS 1.2 的默认 HTTP 端口就是 5666）；局域网其他设备可访问 `http://<手机IP>:5666`。
+2. 主界面「存储空间」卡片实时读出手机可用空间（如「手机可用 11.2 GB」），滑动条按 4 / 8 / 16 / 32 GB 档位选预留上限，超过可用空间的档位置灰不可选；所选容量写入卷声明 `quotaGb`。
+3. 主界面「运行权限」含通知权限、后台保活、电池优化与「手机存储共享」：Android 11+ 点一下跳到「所有文件访问」授权页，授权后手机 `/sdcard` 会挂进飞牛 `存储空间 1/手机存储`。
+4. 点「一键安装 fnOS」后自动执行六步：检查镜像 → 下载 fnOS → 校验完整性 → 解包部署 → 适配 Android → 启动后台。
+5. 也可点「导入本地系统包」，从手机文件管理器选已下载的官方 `TRIMFS.TGZ`，跳过下载、校验 MD5 后直接部署。
+6. 完成后点「打开飞牛后台」，App 内嵌全屏 WebView 打开 `http://127.0.0.1:5666`（fnOS 1.2 的默认 HTTP 端口就是 5666）；局域网其他设备可访问 `http://<手机IP>:5666`。
 
 ## 下载机制
 
@@ -21,23 +23,34 @@
 `assets/proot/` 内置从 Termux 官方源提取的 `proot 5.1.107.107`（arm64）及其依赖，首次启动时释放到应用私有目录。启动脚本设置 `LD_LIBRARY_PATH`、`PROOT_LOADER` 等环境变量后：
 
 1. 先以 `proot -i 105:116 -r <rootfs>` 独立拉起 PostgreSQL 15（`postgres` 身份），带 `LD_PRELOAD=/usr/lib/libfnpocket-compat.so` 与 `FNPOCKET_SELF_EXE=/usr/lib/postgresql/15/bin/postgres`；脚本等 `/var/run/postgresql/.s.PGSQL.5432` 就绪后再起主栈。
-2. 再以 `proot -0 -r <rootfs>` 绑定 `/proc`、`/sys`、`/dev`、`/sdcard`、`/storage` 运行 `/usr/local/sbin/fnpocket-init.sh`，由它按依赖顺序守护拉起整套 fnOS 服务（`triminit`、`trim`、`rpc_broker`、`sysinfo_service`、`network_service`、`accountsrv`、`security_service`、`trim_sac`、`uploadsrv`、`trim_connect`、`nginx` 等），同时起 `dbus-daemon --system`、`systemd-hostnamed`、`systemd-timedated` 与假 NetworkManager `fake_nm.py`。
+2. 再以 `proot -0 -r <rootfs>` 绑定 `/proc`、`/sys`、`/dev`、`/sdcard`、`/storage`，并在检测到手机存储时把 `/storage/emulated/0`（或 `/sdcard`）绑定到 `/vol1/1000/手机存储`，运行 `/usr/local/sbin/fnpocket-init.sh`，由它按依赖顺序守护拉起整套 fnOS 服务（`triminit`、`trim`、`rpc_broker`、`sysinfo_service`、`network_service`、`accountsrv`、`security_service`、`trim_sac`、`uploadsrv`、`trim_connect`、`nginx` 等），同时起 `dbus-daemon --system`、`systemd-hostnamed`、`systemd-timedated` 与假 NetworkManager `fake_nm.py`、存储元数据桥 `fnos_bridge`；nginx 听 5665，对外 5666 由桥监听并转发。
 
 随 APK 下发的小部件都在 `assets/fnpocket/`：
 
 | 文件 | 作用 |
 |---|---|
-| `libfnpocket-compat.so` | 接管 `readlink(/proc/self/exe)`、`access/faccessat`、`statx`，修复 PRoot 下 glibc 程序误判 ENOENT（`postgres` 起不来的根因） |
+| `libfnpocket-compat.so` | 接管 `readlink(/proc/self/exe)`、`access/faccessat`、`statx`，修复 PRoot 下 glibc 程序误判 ENOENT（`postgres` 起不来的根因）；把 `/proc/self/mountinfo` 重定向到带 `/vol1` 挂载行的副本，并覆盖 `is_on_root_partition()` 让文件管理允许在虚拟卷建目录 |
+| `perm_access.so` | 接管 trimfs magic `faccessat(0xffffabae,…)` 按真实 POSIX/ACL 判权，避免上传、重命名报 EBADF |
+| `volume_semantics.so` | 接管回收站/彻底删除的 `unlinkat` 负 dirfd，写入 `/vol1/<uid>/.@#local/trash` |
+| `volumes.json` | 虚拟卷声明：`存储空间1`、`/vol1`、固定 UUID、安装前选择的 `quotaGb` |
+| `fnos_bridge/` | Python 存储元数据桥（回环代理 5666→5665）：合成 `stor.listStor`、`stor.calcSpace` 等响应，容量按配额与目录占用计算 |
 | `fnpocket-init.sh` | 无 systemd 的服务守护脚本，3 秒重启保活，日志写 rootfs `/var/log/fnpocket/` |
 | `fake_nm.py` | D-Bus 假 NetworkManager：按 `/sys/class/net` + ioctl 现读网卡/IP/掩码/网关/DNS/MAC，供 `network_service` 通过 libnm 读取 |
 | `pydbus.tar` | python3-dbus（arm64 / CPython 3.11），解到 rootfs `/usr/lib/python3/dist-packages/` |
 
 端口与鉴权在真机上踩到过两个坑，对应两处适配：
 
-- **端口**：fnOS 1.2 的 nginx 每次启动都会按 `/usr/trim/etc/network_gateway_setting.conf` 重新生成 `listen`，默认 5666（HTTP）/5667（HTTPS）外加 80、443 跳转。普通 App 进程绑不了 1024 以下的端口，`writeGatewayConf()` 把这份配置改写成 `http:5666 / https:15667 / redirect:false`，nginx 自动生成的配置就只剩 5666 与 15667 两个高位端口，不需要动它的 nginx.conf（它会在启动时把被改过的 conf 还原）。
+- **端口**：fnOS 1.2 的 nginx 每次启动都会按 `/usr/trim/etc/network_gateway_setting.conf` 重新生成 `listen`，默认 5666（HTTP）/5667（HTTPS）外加 80、443 跳转。普通 App 进程绑不了 1024 以下的端口，`writeGatewayConf()` 把这份配置改写成 `http:5665 / https:15667 / redirect:false`，nginx 只监听 5665；对外 5666 由 `fnos_bridge` 监听，它验证上游认证后把请求转发到 5665 并按需改写存储元数据。
 - **访问码**：WebUI 首页挂了 `auth_request /_access_code_check`，nginx 会去连 `unix:/run/os-access-code.sock`（由 `security_service` 提供），没有这个 socket 时首页固定返回 500。手机本机只跑 WebUI 时没有该服务，`writeAccessCodeRelay()` 在 rootfs 内落一个十来行的 Python 脚本，随容器启动监听该 socket 并对校验请求直接回 200。
 
 全程以 App 自身 UID 运行，不需要 Root、Shizuku 或解锁 Bootloader。
+
+## v0.4.0 新增
+
+- **存储空间预置且可选容量**：安装阶段在 rootfs 建 `/vol1/1000/.@#local/trash` 和 `/vol1/1000/手机存储`，按 `Prefs.storeGb()` 写 `volumes.json`；首次启动自动修正权限并向 PostgreSQL `trim` 库登记 `mount`/`user_storage`。主界面用 `StatFs(getFilesDir())` 读手机可用空间，`SeekBar` 按 4/8/16/32 GB 档位选择，超过可用空间的档位不可选、滑动会自动夹到最大可选值。
+- **文件管理打通**：compat 层伪造 `/vol1` 挂载项并覆盖 `is_on_root_partition()`，配合 `perm_access.so` / `volume_semantics.so`，文件管理可列出卷、新建/删除文件夹、回收站生效；存储页显示「存储空间 1 正常 Basic，容量 X / 8 GB」。
+- **手机存储共享**：`AndroidManifest.xml` 增加 `MANAGE_EXTERNAL_STORAGE`（及低版本 `READ_EXTERNAL_STORAGE`），主界面新增「手机存储共享」行；启动脚本条件绑定手机存储到 `/vol1/1000/手机存储`，文件管理里直接读写手机相册与下载目录；容量统计跳过该目录。
+- **应用商店与手动安装**：容器内 `trim_app_center` 上游 TLS 正常后应用列表可加载、官方应用可下载安装；「手动安装」支持从手机存储目录选择 `.fpk`（校验、未验证提示流程正常）。
 
 ## v0.3.0 新增
 
@@ -55,7 +68,8 @@
 
 ## 已知限制
 
-- **存储空间建不了**：PRoot 内没有真实磁盘与 mount 权限，文件管理会提示「请先创建存储空间」；设备管理、设置、资源监控、日志等不依赖存储池的功能可用。
+- **存储空间是目录卷**：`存储空间 1` 由 rootfs 内目录 `/vol1` + 元数据桥模拟，不占真实块设备，`存储空间管理` 里的「创建存储空间」向导（LVM/mkfs）在 PRoot 下仍不可用；容量上限由安装前滑动条决定（配额展示），实际占用仍受手机剩余空间限制。
+- **手动安装第三方 fpk**：从手机目录选包与安全提示流程已通，最终安装需依赖真实 fpk 的 `cmd/install_init` 等钩子；重打包的自制包在 PRoot 下执行钩子报 `bad address`，待用真实第三方包复测。
 - **真机待复测**：v0.3.0 的整套启动链在宿主 x86_64 + qemu-aarch64 上实测通过，尚未在 arm64 真机（红米 Note 5）跑完完整安装流程；`proot -i`、hostnamed/timedated 在 Termux PRoot 下的表现需以真机日志为准。
 - **WebView 版本**：fnOS 1.2 前端使用了可选链等语法，Android System WebView 低于 Chromium 80 会直接报 `SyntaxError` 卡在加载图。`WebUiActivity` 启动时会读 UA 里的 `Chrome/<版本>`，过低就弹窗提示升级或改用系统浏览器打开。
 - **架构**：内置的 PRoot、loader、libtalloc 均为 arm64，x86_64 设备只能体验界面，走不到启动那一步（自检里会标成警告）。

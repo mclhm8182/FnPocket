@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#include <stdarg.h>
 #include <string.h>
 #include <unistd.h>
 #include <stdlib.h>
@@ -90,3 +91,63 @@ int statx(int dirfd, const char *path, int flags, unsigned int mask, struct stat
     buf->stx_rdev_major = major(st.st_rdev); buf->stx_rdev_minor = minor(st.st_rdev);
     return 0;
 }
+
+/* ---- 虚拟存储卷：让 /proc/self/mountinfo 里出现 /vol1 ----
+ * fnOS 的 storage.hdl 通过 /proc/self/mountinfo 判断卷是否已挂载；
+ * PRoot 只能做路径映射，不会写进 mountinfo，这里把读取重定向到容器启动时
+ * 由 init 脚本生成的伪造副本（真实内容 + 一行 /vol1 挂载项）。 */
+static const char *remap_mountinfo(const char *path) {
+    if (!path) return path;
+    if (strcmp(path, "/proc/self/mountinfo") == 0) {
+        const char *f = getenv("FNPOCKET_MOUNTINFO");
+        if (f && f[0]) return f;
+    }
+    return path;
+}
+int open(const char *path, int flags, ...) {
+    static int (*real)(const char *, int, ...);
+    if (!real) real = dlsym(RTLD_NEXT, "open");
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+    return real(remap_mountinfo(path), flags, mode);
+}
+int open64(const char *path, int flags, ...) {
+    static int (*real)(const char *, int, ...);
+    if (!real) real = dlsym(RTLD_NEXT, "open64");
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+    return real(remap_mountinfo(path), flags, mode);
+}
+int openat(int dirfd, const char *path, int flags, ...) {
+    static int (*real)(int, const char *, int, ...);
+    if (!real) real = dlsym(RTLD_NEXT, "openat");
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+    if (dirfd == AT_FDCWD) path = remap_mountinfo(path);
+    return real(dirfd, path, flags, mode);
+}
+int openat64(int dirfd, const char *path, int flags, ...) {
+    static int (*real)(int, const char *, int, ...);
+    if (!real) real = dlsym(RTLD_NEXT, "openat64");
+    mode_t mode = 0;
+    if (flags & O_CREAT) { va_list ap; va_start(ap, flags); mode = va_arg(ap, mode_t); va_end(ap); }
+    if (dirfd == AT_FDCWD) path = remap_mountinfo(path);
+    return real(dirfd, path, flags, mode);
+}
+FILE *fopen(const char *path, const char *mode) {
+    static FILE *(*real)(const char *, const char *);
+    if (!real) real = dlsym(RTLD_NEXT, "fopen");
+    return real(remap_mountinfo(path), mode);
+}
+FILE *fopen64(const char *path, const char *mode) {
+    static FILE *(*real)(const char *, const char *);
+    if (!real) real = dlsym(RTLD_NEXT, "fopen64");
+    return real(remap_mountinfo(path), mode);
+}
+
+/* ---- 虚拟存储卷：/vol1 在 PRoot 里与 / 同设备 ----
+ * fnOS 的 filemanager 用 is_on_root_partition() 拒绝在系统盘上建目录；
+ * PRoot 中 /vol1 是 rootfs 下的普通目录，与 / 同设备会被误判成系统盘，
+ * 这里对虚拟卷路径返回 0（libnfile 内导出符号，PLT 调用可被预加载库覆盖）。 */
+int is_on_root_partition(const char *path) { (void)path; return 0; }
+int l_is_on_root_partition(const char *path) { (void)path; return 0; }

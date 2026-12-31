@@ -3,20 +3,52 @@
 export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 export HOME=/root
 export TMPDIR=/tmp
-export LD_PRELOAD=/usr/lib/libfnpocket-compat.so
 L=/var/log/fnpocket
 
 # 清理上次运行遗留的运行时目录；保留 postgresql（数据库 socket 目录属主 105:116）
 find /run -mindepth 1 -maxdepth 1 ! -name postgresql -exec rm -rf {} + 2>/dev/null
-mkdir -p $L /run/systemd/system /run/trim_app_cgi /run/mount /tmp/.X11-unix /run/dbus
+mkdir -p $L /run/systemd/system /run/trim_app_cgi /run/mount /tmp/.X11-unix /run/dbus /run/fnpocket
 chown messagebus:messagebus /run/dbus 2>/dev/null
 : > $L/boot.log
 log(){ echo "[$(date +%T)] $*" >> $L/boot.log; }
 sup(){ name=$1; shift; log "sup $name"; ( while true; do "$@" >> $L/$name.log 2>&1; echo "[$(date +%T)] exited $?" >> $L/$name.log; sleep 3; done ) & }
 
-# 等数据库就绪（由启动脚本以 postgres 身份单独拉起）
-for i in $(seq 1 120); do [ -S /var/run/postgresql/.s.PGSQL.5432 ] && break; sleep 0.5; done
-log "pg socket ready"
+# 虚拟存储卷 /vol1（PRoot 里只是 rootfs 下的普通目录，不占真实块设备）：
+# 1) 生成带 /vol1 挂载项的 mountinfo 副本；2) 建用户目录；3) 向 fnOS 库登记卷
+mkdir -p /vol1/1000/.@#local/trash "/vol1/1000/手机存储"
+# 手机存储是外部 bind 进来的手机真实目录，不能递归 chown，只处理卷内自有目录
+chown 1000:1001 /vol1/1000 /vol1/1000/.@#local /vol1/1000/.@#local/trash 2>/dev/null
+# 真机上 App 无 chown 权限，属主仍是 App uid；此时放开目录权限，保证 fnOS 的 uid 1000 可读写
+if [ "$(stat -c %u /vol1/1000 2>/dev/null)" = "1000" ]; then chmod 700 /vol1/1000 2>/dev/null; else chmod 777 /vol1/1000 2>/dev/null; fi
+cp /proc/self/mountinfo /run/fnpocket/mountinfo 2>/dev/null || : > /run/fnpocket/mountinfo
+grep -q ' /vol1 ' /run/fnpocket/mountinfo || \
+  echo "900 1 0:31 / /vol1 rw,relatime shared:1 - ext4 /dev/root rw" >> /run/fnpocket/mountinfo
+export FNPOCKET_MOUNTINFO=/run/fnpocket/mountinfo
+export FNOS_VOLUME_ALLOW_UNMOUNTED=1
+# 预加载顺序很重要：perm_access 先接住 trimfs magic faccessat，volume_semantics 管回收站/ACL，
+# libfnpocket-compat 最后兜底 PRoot 的 statx/access/mountinfo
+export LD_PRELOAD="/usr/lib/perm_access.so:/usr/lib/volume_semantics.so:/usr/lib/libfnpocket-compat.so"
+
+# 登记存储空间 1 到 fnOS 的 PostgreSQL（mount 表 + user_storage 授权）
+for i in $(seq 1 120); do
+  [ -S /var/run/postgresql/.s.PGSQL.5432 ] && su -s /bin/sh postgres -c "/usr/lib/postgresql/15/bin/pg_isready -q" && break
+  sleep 0.5
+done
+log "pg ready"
+cat > /tmp/fnpocket-vol.sql <<'SQL'
+INSERT INTO public.mount (id, uuid, comment)
+SELECT 1, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', '存储空间1'
+WHERE NOT EXISTS (SELECT 1 FROM public.mount WHERE id = 1 OR uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0');
+INSERT INTO public.user_storage (uid, stor_uuid)
+SELECT 1000, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
+WHERE NOT EXISTS (SELECT 1 FROM public.user_storage WHERE uid = 1000 AND stor_uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0');
+SQL
+chmod 644 /tmp/fnpocket-vol.sql
+for i in $(seq 1 30); do
+  su -s /bin/sh postgres -c "psql -X -d trim -f /tmp/fnpocket-vol.sql" >> $L/volume.log 2>&1 && break
+  sleep 1
+done
+rm -f /tmp/fnpocket-vol.sql
 
 # 系统 D-Bus + systemd 小服务：初始化向导写设备名、系统时间读写都走这里
 sup dbus /usr/bin/dbus-daemon --system --nofork
@@ -26,6 +58,10 @@ sup timedated /lib/systemd/systemd-timedated
 
 # 假 NetworkManager：PRoot 下真实 NM 的 netlink 走不通，用 D-Bus 服务顶替，供 network_service 读网卡/IP
 sup fakenm python3 /usr/local/sbin/fake_nm.py
+
+# 存储元数据桥：把 /vol1 目录卷以 fnOS 需要的 JSON-RPC 元数据暴露给前端（监听 5666，上游 nginx 5665）
+export PYTHONPATH=/usr/local/lib/fnpocket
+sup bridge python3 -m fnos_bridge.service --listen 0.0.0.0:5666 --upstream-host 127.0.0.1 --upstream-port 5665 --volumes-file /usr/local/lib/fnos-container/volumes.json --allow-non-loopback
 
 /usr/trim/bin/triminit > $L/triminit.log 2>&1 &
 sup trim /usr/trim/bin/trim

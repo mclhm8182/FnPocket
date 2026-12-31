@@ -12,6 +12,7 @@ final class Prefs {
     private static final String KEY_PASS = "fn_pass";
     private static final String KEY_GUIDE = "guide_done";
     private static final String KEY_DEVICE = "fn_device_name";
+    private static final String KEY_STOREMB = "fn_store_mb";
     private static final String CHARS = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private Prefs() {
@@ -33,6 +34,16 @@ final class Prefs {
             sp(ctx).edit().putString(KEY_PASS, p).apply();
         }
         return p;
+    }
+
+    /** 预留给飞牛系统的存储空间（GB），默认 8 GB，可选 4/8/16/32 */
+    static int storeGb(Context ctx) {
+        int v = sp(ctx).getInt(KEY_STOREMB, 8);
+        return (v == 4 || v == 8 || v == 16 || v == 32) ? v : 8;
+    }
+
+    static void setStoreGb(Context ctx, int gb) {
+        sp(ctx).edit().putInt(KEY_STOREMB, gb).apply();
     }
 
     /** 初始化向导里显示的设备名称，默认 FnPocket */
