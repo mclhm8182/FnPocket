@@ -1,6 +1,6 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.1.6.apk`（约 227 KB）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.2.0.apk`（约 227 KB）。
 
 ## 使用流程
 
@@ -27,8 +27,16 @@
 
 全程以 App 自身 UID 运行，不需要 Root、Shizuku 或解锁 Bootloader。
 
+## v0.2.0 新增
+
+- **安装前账户**：`Prefs` 保存用户名（默认 `admin`）与 12 位随机密码；`LocalBuilder.applyAdminAccount()` 解包后在 PRoot 内执行 `useradd -u 1000 -g 1000` + `chpasswd`，建出 fnOS 首位超级管理员（fnOS 管理员就是 `/etc/passwd` 中 uid 1000 的 Linux 用户）。`WebUiActivity.fillAccount()` 在页面加载后注入脚本，把账号密码填进空的登录框，不覆盖用户已输入的内容。
+- **后台常驻**：`FnService` 是 `specialUse` 前台服务，常驻通知「fnOS 正在后台运行」，持有 `PARTIAL_WAKE_LOCK`；主界面「运行权限」三行分别引导通知权限、后台保活、忽略电池优化。
+- **日志**：`FnLog` 把安装、下载、启动、服务事件写入 `files/logs/fnpocket.log`（超过 512 KB 轮转）；`LogActivity` 支持刷新、清空、导出并分享（附带容器 `console.log` 尾部，并落盘到 `Android/data/com.fnpocket.installer/files/Download/logs/`）。
+- **局域网**：`MainActivity` 展示 `http://<手机IP>:5666` 并可点击复制；nginx 监听 `0.0.0.0:5666`，无 Host 限制。
+
 ## 已知限制
 
+- **后端服务未拉起**：目前启动脚本只拉起 `triminit`、`trim`、`system_startup.sh` 与 `nginx`，没有 systemd，`postgresql` 在 PRoot 中无法启动（自身可执行路径解析失败），因此 `accountsrv` 无法就绪，WebUI 停在登录页、登录会失败。这是当前最大的缺口。
 - **WebView 版本**：fnOS 1.2 前端使用了可选链等语法，Android System WebView 低于 Chromium 80 会直接报 `SyntaxError` 卡在加载图。`WebUiActivity` 启动时会读 UA 里的 `Chrome/<版本>`，过低就弹窗提示升级或改用系统浏览器打开。
 - **架构**：内置的 PRoot、loader、libtalloc 均为 arm64，x86_64 设备只能体验界面，走不到启动那一步（自检里会标成警告）。
 - **依赖内核的能力不可用**：PRoot 跑在 App 沙盒里，Docker、磁盘管理、硬件转码、SMB 挂载之类需要真实内核或特权的东西拿不到。

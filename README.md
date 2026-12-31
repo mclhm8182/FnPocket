@@ -6,9 +6,11 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 打开之后是什么体验
 
-1. 安装 `FnPocket-v0.1.6.apk`，打开即可，自动做设备自检（架构、Android 版本、内核、内存、可用存储）。
-2. 点「一键安装 fnOS」，进度条依次走完：检查镜像 → 下载 → 校验 → 解包部署 → 适配 Android → 启动后台；也可点「导入本地系统包」直接选已下载的官方 `TRIMFS.TGZ` 完成校验与部署。
-3. 完成后点「打开飞牛后台」，App 内嵌全屏 WebView 直接进入 `http://127.0.0.1:5666`，同一局域网的其他设备也可以访问 `http://<手机IP>:5666`。
+1. 安装 `FnPocket-v0.2.0.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储），折叠成一行结果，点开看明细。
+2. 在「飞牛账户」填用户名（默认 `admin`）和密码，密码默认已随机生成 12 位；进入后台时自动填入登录框。
+3. 在「运行权限」把三项点成绿色：通知权限、后台保活（前台服务 + 唤醒锁）、电池优化不限制，锁屏后容器不掉线。
+4. 点「一键安装 fnOS」：检查镜像 → 下载 → 校验 → 解包 → 适配 Android → 拉起 PRoot 容器，完成后自动打开内嵌 WebView 进入后台；也可「导入本地系统包」。同一局域网的其他设备访问 `http://<手机IP>:5666`。
+5. 底部「查看日志」随时看运行记录，出错时「导出并分享」一键把 App 日志和容器输出发给开发者。
 
 ## 为什么 APK 可以这么小
 
@@ -32,19 +34,25 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 需要如实说明的边界：PRoot 运行在 App 的 UID 与沙盒内，无法执行真实内核级挂载、磁盘管理、Docker 和硬件直通；手机没有网口、USB 多为 2.0，外挂硬盘、4K 转码和通话短信也受硬件与内核限制。
 
-## 实测记录（2026-12-31）
+## 实测记录（2026-12-31，v0.2.0）
 
-沙箱没有 KVM 和 GPU，用 Android 9（API 28）x86_64 虚拟机（1080×2160、4 GB 内存、12 GB 数据区，分辨率与密度对齐红米 Note 5）装了 v0.1.6 走了一遍：
+沙箱没有 KVM 和 GPU，用 Android 9（API 28）x86_64 虚拟机（1080×2160、4 GB 内存、12 GB 数据区，分辨率与密度对齐红米 Note 5）装了 v0.2.0：
 
 | 节点 | 截图 | 结果 |
 |---|---|---|
-| 安装后自检 | [01-apk-selfcheck.png](docs/screenshots/01-apk-selfcheck.png) | 7 项自检通过（x86_64 标为「可体验界面，运行需 arm64」），「一键安装 fnOS」可点 |
-| 一键安装 | [02-apk-downloading.png](docs/screenshots/02-apk-downloading.png) | 落到官方源区间下载，20 秒下到 1%，32 / 1949 MiB |
-| 打开后台 | [03-webview-old-kernel.png](docs/screenshots/03-webview-old-kernel.png) | 该镜像自带的 WebView 是 Chromium 66，fnOS 前端报 `Uncaught SyntaxError: Unexpected token .`，App 弹窗提示升级 WebView 或改用系统浏览器 |
-| fnOS 后台页 | [04-fnos-login.png](docs/screenshots/04-fnos-login.png) | 用官方 rootfs 在宿主 proot + qemu-aarch64 真正拉起 trim 与 nginx，5666 返回的就是这个登录页 |
+| 安装前配置 | [10-main-account.png](docs/screenshots/10-main-account.png) | 自动随机生成 12 位密码，自检折叠为一行，整页一屏放下 |
+| 权限与保活 | [11-permissions-keepalive.png](docs/screenshots/11-permissions-keepalive.png) | 点「开启」后 `FnService` 以 `isForeground=true` 常驻，状态栏出现通知图标，状态变「已开启」 |
+| 一键安装 | [12-install-progress.png](docs/screenshots/12-install-progress.png) | 官方源区间下载，25 秒到 20%（399 / 1949 MiB），按钮置灰防重复点 |
+| 运行日志 | [13-log.png](docs/screenshots/13-log.png) | 时间戳 + 级别 + 内容，刷新 / 导出并分享 / 清空 |
+| 导出分享 | [14-log-share.png](docs/screenshots/14-log-share.png) | 唤起系统分享面板，同时落盘 `Android/data/com.fnpocket.installer/files/Download/logs/fnpocket-log-*.txt` |
+| 登录页自动填充 | [15-login-autofill.png](docs/screenshots/15-login-autofill.png) | 在宿主 proot + qemu-aarch64 拉起的真实 fnOS 登录页上验证填充脚本：空框自动填好，用户改过的内容不会被覆盖 |
+| 局域网访问 | 文本实测 | 宿主 `http://<LAN IP>:5666/` 与伪造 Host 头均返回 200，`nginx` 监听 `0.0.0.0:5666`，无 Host 白名单 |
+| 管理员账户 | 文本实测 | 用官方 rootfs 验证 `useradd -u 1000 -g 1000` + `chpasswd` 可在 PRoot 内建好 fnOS 管理员（uid 1000 即首位超级管理员），哈希为 yescrypt |
 
-三点如实说明：模拟器是 x86_64，内置的 PRoot 二进制是 arm64，所以安装后的启动链只能在 arm64 设备上跑；安卓 8/9 原厂 WebView 往往低于 Chromium 80，打开后台前要先更新「Android System WebView」；`AI`、`Docker` 这类依赖内核能力的模块在 PRoot 里不工作。
+**必须如实说明的两点**：
 
+- 目前「安装完成」只到 **nginx 返回 fnOS 登录页** 这一步。fnOS 的登录与业务接口依赖 `postgresql` + `accountsrv` + `security_service` 等后端，这套服务由 systemd 拉起，而 PRoot 里没有 systemd；实测 `postgres` 在 PRoot 下会因为解析自身可执行路径失败而退出（`could not locate my own executable path`）。所以**登录进桌面这一关还没打通**，局域网其他设备能打开登录页，但同样进不去。下一步需要把这几个后端服务在启动脚本里单独拉起并适配。
+- 模拟器是 x86_64，内置 PRoot 是 arm64 二进制，安装后的启动链只能在 arm64 真机（如红米 Note 5）上验证；安卓 8/9 原厂 WebView 常低于 Chromium 80，打开后台前先更新「Android System WebView」。
 
 ## 目录结构
 
@@ -52,7 +60,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 FnPocket/
 ├── app/                  # 安卓端向导式一键安装器（Gradle，无第三方依赖）
 │   └── src/main/assets/  # manifest.json（官方源区间）与 devices.json
-├── releases/             # 签名 APK：FnPocket-v0.1.6.apk
+├── releases/             # 签名 APK：FnPocket-v0.2.0.apk
 ├── scripts/              # 可选高级路径：原生分区刷入与设备检测
 ├── devices/              # 机型配置（whyred / alioth）
 ├── docs/                 # App 说明、适配指南、路线图、图标候选

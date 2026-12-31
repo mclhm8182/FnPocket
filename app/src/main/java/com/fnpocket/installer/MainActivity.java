@@ -2,17 +2,27 @@ package com.fnpocket.installer;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.NotificationManager;
+import android.content.ClipData;
+import android.content.ClipboardManager;
+import android.content.Context;
 import android.content.Intent;
 import android.graphics.Color;
 import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
 import android.net.Uri;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
+import android.provider.Settings;
+import android.text.InputType;
 import android.view.Gravity;
-import android.widget.Button;
+import android.view.View;
 import android.widget.EditText;
 import android.widget.LinearLayout;
+import android.widget.ProgressBar;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
@@ -21,196 +31,497 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.io.OutputStream;
-import java.util.List;
 
-/** 向导式一键安装：自检 → 自动下载官方 fnOS → PRoot 用户态构建 → 启动后台 */
+/**
+ * 向导式一键安装：设置账户 → 授权常驻 → 自动从飞牛官方源拉取系统 → PRoot 构建 → 启动后台。
+ */
 public class MainActivity extends Activity {
     private static final int REQ_LOCAL = 1001;
-    private static final String[] STEPS = {
-            "检查系统镜像", "下载 fnOS", "校验完整性", "解包部署", "适配 Android", "启动后台"
-    };
+    private static final int REQ_NOTIFY = 1002;
 
     private static final int MP = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WC = LinearLayout.LayoutParams.WRAP_CONTENT;
 
+    private static final int BLUE = Color.parseColor("#1D4ED8");
+    private static final int GREEN = Color.parseColor("#15803D");
+    private static final int RED = Color.parseColor("#B91C1C");
+    private static final int GRAY = Color.parseColor("#6B7280");
+    private static final int DARK = Color.parseColor("#111827");
+
     private final Handler ui = new Handler(Looper.getMainLooper());
-    private TextView statusView;
-    private TextView subtitleView;
-    private TextView checkView;
-    private TextView stepView;
-    private Button btnMain;
-    private Button btnLocal;
-    private Button btnOpen;
-    private TextView logView;
+
+    private TextView statusText;
+    private ProgressBar progress;
+    private TextView checkSummary;
+    private TextView checkDetail;
+    private TextView rowNotifyState;
+    private TextView rowKeepState;
+    private TextView rowBatteryState;
+    private TextView btnMain;
+    private TextView btnOpen;
+    private TextView btnLocal;
+    private TextView lanView;
+
+    private EditText userEdit;
+    private EditText passEdit;
+    private boolean passVisible = false;
+
     private DeviceInfo device;
     private Manifest manifest;
-    private Uri localUri;
     private boolean busy = false;
     private boolean done = false;
+    private boolean autoOpened = false;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("FnPocket");
 
+        ScrollView page = new ScrollView(this);
+        page.setBackgroundColor(Color.parseColor("#F4F5F7"));
+        page.setFillViewport(true);
+
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#F5F6F8"));
-        root.setPadding(dp(18), dp(18), dp(18), dp(18));
+        root.setPadding(dp(16), dp(14), dp(16), dp(16));
+        page.addView(root);
+        setContentView(page);
 
+        // 标题
         TextView title = new TextView(this);
         title.setText("FnPocket");
-        title.setTextSize(28);
-        title.setTextColor(Color.parseColor("#111827"));
+        title.setTextSize(26);
+        title.setTextColor(DARK);
         title.setTypeface(null, Typeface.BOLD);
-        root.addView(title);
+        root.addView(title, lp(MP, WC));
 
-        subtitleView = new TextView(this);
-        subtitleView.setText("在安卓手机上运行飞牛 fnOS");
-        subtitleView.setTextSize(14);
-        subtitleView.setTextColor(Color.parseColor("#4B5563"));
-        subtitleView.setPadding(0, dp(2), 0, dp(14));
-        root.addView(subtitleView);
+        TextView sub = new TextView(this);
+        sub.setText("在安卓手机上运行飞牛 fnOS · 免刷机 · 免 Root");
+        sub.setTextSize(13);
+        sub.setTextColor(GRAY);
+        sub.setPadding(0, dp(2), 0, dp(10));
+        root.addView(sub, lp(MP, WC));
 
-        statusView = new TextView(this);
-        statusView.setText("正在检查设备...");
-        statusView.setTextSize(15);
-        statusView.setGravity(Gravity.CENTER_VERTICAL);
-        statusView.setTextColor(Color.parseColor("#1D4ED8"));
-        statusView.setPadding(dp(14), dp(12), dp(14), dp(12));
-        statusView.setBackgroundColor(Color.parseColor("#E8F0FE"));
-        root.addView(statusView, lp(MP, WC));
+        // 状态卡
+        LinearLayout statusCard = card("#E8F0FE");
+        statusText = new TextView(this);
+        statusText.setText("正在检查设备…");
+        statusText.setTextSize(14);
+        statusText.setTextColor(BLUE);
+        statusCard.addView(statusText, lp(MP, WC));
+        progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        progress.setMax(100);
+        progress.setVisibility(View.GONE);
+        LinearLayout.LayoutParams plp = lp(MP, dp(6));
+        plp.topMargin = dp(8);
+        statusCard.addView(progress, plp);
+        root.addView(statusCard, cardLp());
 
-        stepView = new TextView(this);
-        stepView.setTextSize(13);
-        stepView.setTextColor(Color.parseColor("#374151"));
-        stepView.setPadding(dp(4), dp(12), dp(4), dp(4));
-        root.addView(stepView, lp(MP, WC));
+        // ① 账户
+        LinearLayout accCard = card("#FFFFFF");
+        accCard.addView(sectionTitle("飞牛账户", "用于登录 fnOS 后台"), lp(MP, WC));
 
-        checkView = new TextView(this);
-        checkView.setTextSize(13);
-        checkView.setTextColor(Color.parseColor("#1F2937"));
-        checkView.setPadding(dp(12), dp(10), dp(12), dp(10));
-        checkView.setBackgroundColor(Color.WHITE);
-        root.addView(checkView, lp(MP, WC));
+        userEdit = input("用户名", Prefs.user(this), false);
+        accCard.addView(userEdit, inputLp());
+        passEdit = input("密码", Prefs.pass(this), true);
+        accCard.addView(passEdit, inputLp());
 
-        btnMain = new Button(this);
-        btnMain.setText("一键安装 fnOS");
-        btnMain.setTextSize(16);
-        btnMain.setBackgroundColor(Color.parseColor("#1D4ED8"));
-        btnMain.setTextColor(Color.WHITE);
+        LinearLayout passRow = new LinearLayout(this);
+        passRow.setOrientation(LinearLayout.HORIZONTAL);
+        passRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView gen = linkButton("随机生成");
+        TextView show = linkButton("显示密码");
+        passRow.addView(gen);
+        passRow.addView(show);
+        LinearLayout.LayoutParams prlp = lp(MP, WC);
+        prlp.topMargin = dp(4);
+        accCard.addView(passRow, prlp);
+
+        TextView accHint = new TextView(this);
+        accHint.setText("默认已随机生成 12 位密码，进入后台时自动填入登录框");
+        accHint.setTextSize(11);
+        accHint.setTextColor(Color.parseColor("#9CA3AF"));
+        accHint.setPadding(dp(2), dp(6), 0, 0);
+        accCard.addView(accHint, lp(MP, WC));
+        root.addView(accCard, cardLp());
+
+        android.text.TextWatcher saveWatcher = new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence s, int start, int count, int after) {
+            }
+
+            @Override
+            public void onTextChanged(CharSequence s, int start, int before, int count) {
+                Prefs.save(MainActivity.this, userEdit.getText().toString().trim(),
+                        passEdit.getText().toString());
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable s) {
+            }
+        };
+        userEdit.addTextChangedListener(saveWatcher);
+        passEdit.addTextChangedListener(saveWatcher);
+
+        gen.setOnClickListener(v -> {
+            passEdit.setText(Prefs.randomPassword());
+            Prefs.save(this, userEdit.getText().toString().trim(), passEdit.getText().toString());
+        });
+        show.setOnClickListener(v -> {
+            passVisible = !passVisible;
+            passEdit.setInputType(InputType.TYPE_CLASS_TEXT | (passVisible
+                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            passEdit.setSelection(passEdit.getText().length());
+            show.setText(passVisible ? "隐藏密码" : "显示密码");
+        });
+
+        // ② 权限
+        LinearLayout permCard = card("#FFFFFF");
+        permCard.addView(sectionTitle("运行权限", "保持后台常驻，锁屏不中断"), lp(MP, WC));
+        rowNotifyState = permRow(permCard, "通知权限", "用于显示常驻运行通知", this::askNotify);
+        rowKeepState = permRow(permCard, "后台保活", "前台服务 + 唤醒锁", this::toggleKeepAlive);
+        rowBatteryState = permRow(permCard, "电池优化", "设为不限制，避免被系统回收", this::askBattery);
+        root.addView(permCard, cardLp());
+
+        // ③ 设备检查
+        LinearLayout chkCard = card("#FFFFFF");
+        checkSummary = new TextView(this);
+        checkSummary.setText("设备检查　检测中…");
+        checkSummary.setTextSize(15);
+        checkSummary.setTextColor(DARK);
+        checkSummary.setTypeface(null, Typeface.BOLD);
+        chkCard.addView(checkSummary, lp(MP, WC));
+        checkDetail = new TextView(this);
+        checkDetail.setTextSize(12);
+        checkDetail.setTextColor(Color.parseColor("#374151"));
+        checkDetail.setLineSpacing(0, 1.25f);
+        checkDetail.setPadding(0, dp(8), 0, 0);
+        checkDetail.setVisibility(View.GONE);
+        chkCard.addView(checkDetail, lp(MP, WC));
+        chkCard.setOnClickListener(v -> {
+            boolean unfold = checkDetail.getVisibility() != View.VISIBLE;
+            checkDetail.setVisibility(unfold ? View.VISIBLE : View.GONE);
+        });
+        root.addView(chkCard, cardLp());
+
+        // 主按钮
+        btnMain = primaryButton("一键安装 fnOS");
         btnMain.setEnabled(false);
-        root.addView(btnMain, lp(MP, WC, 0));
+        btnMain.setAlpha(0.5f);
+        root.addView(btnMain, lp(MP, WC));
 
-        btnLocal = new Button(this);
-        btnLocal.setText("导入本地系统包");
-        btnLocal.setTextSize(14);
-        btnLocal.setEnabled(false);
-        root.addView(btnLocal, lp(MP, WC, 0));
+        btnOpen = primaryButton("打开飞牛后台");
+        btnOpen.setBackground(rounded(GREEN, dp(14)));
+        btnOpen.setVisibility(View.GONE);
+        LinearLayout.LayoutParams olp = lp(MP, WC);
+        olp.topMargin = dp(10);
+        root.addView(btnOpen, olp);
 
-        btnOpen = new Button(this);
-        btnOpen.setText("打开飞牛后台");
-        btnOpen.setTextSize(15);
-        btnOpen.setEnabled(false);
-        root.addView(btnOpen, lp(MP, WC, 0));
+        lanView = new TextView(this);
+        lanView.setTextSize(12);
+        lanView.setTextColor(GRAY);
+        lanView.setGravity(Gravity.CENTER);
+        lanView.setPadding(0, dp(10), 0, 0);
+        lanView.setVisibility(View.GONE);
+        root.addView(lanView, lp(MP, WC));
 
-        TextView note = new TextView(this);
-        note.setText("免刷机 · 免 Root · PRoot 用户态运行 · 系统从飞牛官方源自动获取");
-        note.setTextSize(12);
-        note.setTextColor(Color.parseColor("#6B7280"));
-        note.setGravity(Gravity.CENTER);
-        note.setPadding(0, dp(8), 0, dp(8));
-        root.addView(note, lp(MP, WC, 0));
-
-        ScrollView scroll = new ScrollView(this);
-        logView = new TextView(this);
-        logView.setTextSize(12);
-        logView.setTextColor(Color.parseColor("#6B7280"));
-        logView.setTypeface(Typeface.MONOSPACE);
-        logView.setTextIsSelectable(true);
-        logView.setPadding(dp(12), dp(10), dp(12), dp(10));
-        scroll.addView(logView);
-        root.addView(scroll, lp(MP, 0, 1));
-
-        setContentView(root);
+        // 次级操作
+        LinearLayout foot = new LinearLayout(this);
+        foot.setOrientation(LinearLayout.HORIZONTAL);
+        foot.setGravity(Gravity.CENTER);
+        btnLocal = linkButton("导入本地系统包");
+        TextView btnLog = linkButton("查看日志");
+        foot.addView(btnLocal);
+        foot.addView(btnLog);
+        LinearLayout.LayoutParams flp = lp(MP, WC);
+        flp.topMargin = dp(6);
+        root.addView(foot, flp);
 
         btnMain.setOnClickListener(v -> startInstall(null));
         btnLocal.setOnClickListener(v -> pickLocalPackage());
-        btnOpen.setOnClickListener(v -> openWebUi());
-        statusView.setOnClickListener(v -> configureSource());
+        btnOpen.setOnClickListener(v -> openWebUi(false));
+        btnLog.setOnClickListener(v -> startActivity(new Intent(this, LogActivity.class)));
 
         runProbe();
     }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        refreshPermRows();
+        if (!busy) refreshDone();
+    }
+
+    // ---------- 视图工具 ----------
 
     private LinearLayout.LayoutParams lp(int w, int h) {
         return new LinearLayout.LayoutParams(w, h);
     }
 
-    private LinearLayout.LayoutParams lp(int w, int h, int weight) {
-        return new LinearLayout.LayoutParams(w, h, weight);
+    private LinearLayout.LayoutParams cardLp() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(MP, WC);
+        p.bottomMargin = dp(10);
+        return p;
+    }
+
+    private LinearLayout.LayoutParams inputLp() {
+        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(MP, dp(44));
+        p.topMargin = dp(8);
+        return p;
     }
 
     private int dp(int v) {
         return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
     }
 
-    private void setStatus(String s, int color) {
-        statusView.setText(s);
-        statusView.setTextColor(color);
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radius);
+        return g;
     }
 
-    private void appendLog(String s) {
-        logView.append(s);
+    private GradientDrawable roundedStroke(int fill, int stroke, int radius) {
+        GradientDrawable g = rounded(fill, radius);
+        g.setStroke(dp(1), stroke);
+        return g;
     }
+
+    private LinearLayout card(String bg) {
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        ll.setPadding(dp(14), dp(12), dp(14), dp(12));
+        ll.setBackground(rounded(Color.parseColor(bg), dp(14)));
+        ll.setElevation(dp(1));
+        return ll;
+    }
+
+    private LinearLayout sectionTitle(String title, String hint) {
+        LinearLayout ll = new LinearLayout(this);
+        ll.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(15);
+        t.setTextColor(DARK);
+        t.setTypeface(null, Typeface.BOLD);
+        ll.addView(t, lp(MP, WC));
+        TextView h = new TextView(this);
+        h.setText(hint);
+        h.setTextSize(11);
+        h.setTextColor(Color.parseColor("#9CA3AF"));
+        h.setPadding(0, dp(2), 0, 0);
+        ll.addView(h, lp(MP, WC));
+        return ll;
+    }
+
+    private EditText input(String hint, String value, boolean password) {
+        EditText e = new EditText(this);
+        e.setHint(hint);
+        e.setText(value);
+        e.setSingleLine(true);
+        e.setTextSize(15);
+        e.setTextColor(DARK);
+        e.setHintTextColor(Color.parseColor("#9CA3AF"));
+        e.setPadding(dp(12), 0, dp(12), 0);
+        e.setBackground(roundedStroke(Color.parseColor("#F3F4F6"), Color.parseColor("#E5E7EB"), dp(10)));
+        int t = InputType.TYPE_CLASS_TEXT | (password
+                ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_VARIATION_NORMAL);
+        e.setInputType(t);
+        return e;
+    }
+
+    private TextView permRow(LinearLayout parent, String title, String hint, Runnable action) {
+        LinearLayout row = new LinearLayout(this);
+        row.setOrientation(LinearLayout.HORIZONTAL);
+        row.setGravity(Gravity.CENTER_VERTICAL);
+        row.setPadding(0, dp(8), 0, dp(2));
+        row.setClickable(true);
+
+        LinearLayout text = new LinearLayout(this);
+        text.setOrientation(LinearLayout.VERTICAL);
+        TextView t = new TextView(this);
+        t.setText(title);
+        t.setTextSize(14);
+        t.setTextColor(DARK);
+        text.addView(t, lp(MP, WC));
+        TextView h = new TextView(this);
+        h.setText(hint);
+        h.setTextSize(11);
+        h.setTextColor(Color.parseColor("#9CA3AF"));
+        text.addView(h, lp(MP, WC));
+        row.addView(text, new LinearLayout.LayoutParams(0, WC, 1));
+
+        TextView state = new TextView(this);
+        state.setText("检查中");
+        state.setTextSize(13);
+        state.setTextColor(GRAY);
+        state.setPadding(dp(8), dp(4), dp(2), dp(4));
+        row.addView(state);
+
+        row.setOnClickListener(v -> action.run());
+        parent.addView(row, lp(MP, WC));
+        return state;
+    }
+
+    private TextView linkButton(String label) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(13);
+        t.setTextColor(BLUE);
+        t.setPadding(dp(8), dp(8), dp(8), dp(8));
+        return t;
+    }
+
+    private TextView primaryButton(String label) {
+        TextView t = new TextView(this);
+        t.setText(label);
+        t.setTextSize(16);
+        t.setTypeface(null, Typeface.BOLD);
+        t.setTextColor(Color.WHITE);
+        t.setGravity(Gravity.CENTER);
+        t.setPadding(0, dp(13), 0, dp(13));
+        t.setBackground(rounded(BLUE, dp(14)));
+        return t;
+    }
+
+    // ---------- 状态 ----------
+
+    private void setStatus(String s, int color) {
+        statusText.setText(s);
+        statusText.setTextColor(color);
+    }
+
+    private void setMainEnabled(boolean on) {
+        btnMain.setEnabled(on);
+        btnMain.setAlpha(on ? 1f : 0.5f);
+    }
+
+    private void refreshPermRows() {
+        boolean notifyOn = true;
+        if (Build.VERSION.SDK_INT >= 24) {
+            NotificationManager nm = (NotificationManager) getSystemService(Context.NOTIFICATION_SERVICE);
+            notifyOn = nm != null && nm.areNotificationsEnabled();
+        }
+        rowNotifyState.setText(notifyOn ? "已开启" : "去开启");
+        rowNotifyState.setTextColor(notifyOn ? GREEN : BLUE);
+
+        boolean keep = FnService.isRunning();
+        rowKeepState.setText(keep ? "已开启" : "开启");
+        rowKeepState.setTextColor(keep ? GREEN : BLUE);
+
+        boolean battery = true;
+        if (Build.VERSION.SDK_INT >= 23) {
+            PowerManager pm = (PowerManager) getSystemService(POWER_SERVICE);
+            battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
+        }
+        rowBatteryState.setText(battery ? "不限制" : "去设置");
+        rowBatteryState.setTextColor(battery ? GREEN : BLUE);
+    }
+
+    private void askNotify() {
+        if (Build.VERSION.SDK_INT >= 33) {
+            requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, REQ_NOTIFY);
+        } else {
+            try {
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                        .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+            } catch (Exception e) {
+                Toast.makeText(this, "请在系统设置中允许通知", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    private void toggleKeepAlive() {
+        if (FnService.isRunning()) {
+            FnService.stop(this);
+            Toast.makeText(this, "已关闭后台保活", Toast.LENGTH_SHORT).show();
+        } else {
+            FnService.start(this);
+        }
+        ui.postDelayed(this::refreshPermRows, 300);
+    }
+
+    private void askBattery() {
+        try {
+            Intent i = new Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS,
+                    Uri.parse("package:" + getPackageName()));
+            startActivity(i);
+        } catch (Exception e) {
+            try {
+                startActivity(new Intent(Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS));
+            } catch (Exception ignored) {
+                Toast.makeText(this, "请手动在电池设置中设为不限制", Toast.LENGTH_SHORT).show();
+            }
+        }
+    }
+
+    @Override
+    public void onRequestPermissionsResult(int requestCode, String[] permissions, int[] grantResults) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+        refreshPermRows();
+    }
+
+    // ---------- 检测与安装 ----------
 
     private void runProbe() {
-        setStatus("正在检查设备...", Color.parseColor("#1D4ED8"));
+        setStatus("正在检查设备…", BLUE);
         new Thread(() -> {
             DeviceInfo d = DeviceProbe.probe(this);
             Manifest m = Manifest.loadBundled(this);
+            FnLog.i(this, "设备自检：" + d.model + " / " + d.abi + " / Android " + d.androidRelease);
             ui.post(() -> {
                 device = d;
                 manifest = m;
-                renderChecks(d, m);
-                if (d.isEligibleDevice()) {
-                    setStatus("设备已就绪，点下方按钮开始安装", Color.parseColor("#15803D"));
-                    btnMain.setEnabled(!busy);
-                    btnLocal.setEnabled(!busy);
-                } else {
-                    setStatus("这台设备暂不支持，详见检查结果", Color.parseColor("#B91C1C"));
-                    btnMain.setEnabled(false);
-                    btnLocal.setEnabled(false);
+                StringBuilder sb = new StringBuilder();
+                int pass = 0;
+                for (DeviceInfo.Check c : d.checks) {
+                    if (c.state == 0) pass++;
+                    sb.append(c.state == 0 ? "✓ " : (c.state == 1 ? "· " : "✕ "))
+                            .append(c.title).append("　").append(c.detail).append("\n");
                 }
+                checkDetail.setText(sb.toString().trim());
+                checkSummary.setText("设备检查　" + pass + " / " + d.checks.size() + " 项通过 · 点击查看");
+                done = LocalBuilder.isBuilt(this);
+                refreshDone();
             });
         }).start();
     }
 
-    private void renderChecks(DeviceInfo d, Manifest m) {
-        StringBuilder sb = new StringBuilder();
-        for (DeviceInfo.Check c : d.checks) {
-            sb.append(c.state == 0 ? "✓ " : (c.state == 1 ? "· " : "✕ "))
-                    .append(c.title).append("　").append(c.detail).append("\n");
-        }
-        checkView.setText(sb.toString());
-        done = LocalBuilder.isBuilt(this);
-        btnOpen.setEnabled(done && !busy);
-        btnMain.setText(done ? "重新安装 fnOS" : "一键安装 fnOS");
+    private void refreshDone() {
+        if (device == null) return;
+        boolean ok = device.isEligibleDevice();
         if (done) {
-            setStatus("fnOS 已安装，可直接打开后台", Color.parseColor("#15803D"));
-            btnMain.setEnabled(!busy);
-            btnLocal.setEnabled(!busy);
+            setStatus("fnOS 已安装，可进入后台", GREEN);
+            btnMain.setText("重新安装 fnOS");
+            btnOpen.setVisibility(View.VISIBLE);
+            showLanUrl();
+        } else {
+            setStatus(ok ? "准备就绪，点下方按钮开始安装" : "这台设备暂不支持，详见设备检查", ok ? GREEN : RED);
+            btnMain.setText("一键安装 fnOS");
+            btnOpen.setVisibility(View.GONE);
+            lanView.setVisibility(View.GONE);
         }
-        stepView.setText("");
+        setMainEnabled(ok && !busy);
+        btnLocal.setEnabled(!busy);
+        btnLocal.setAlpha(busy ? 0.4f : 1f);
     }
 
-    private void renderSteps(int active, String detail) {
-        StringBuilder sb = new StringBuilder();
-        for (int i = 0; i < STEPS.length; i++) {
-            String mark = i < active ? "✓ " : (i == active ? "▸ " : "　");
-            sb.append(mark).append(STEPS[i]).append("\n");
+    private void showLanUrl() {
+        String ip = device == null ? "" : device.localIp;
+        if (ip == null || ip.isEmpty() || "0.0.0.0".equals(ip)) {
+            lanView.setVisibility(View.GONE);
+            return;
         }
-        if (detail != null && !detail.isEmpty()) sb.append(detail).append("\n");
-        stepView.setText(sb.toString());
+        int port = manifest == null ? 5666 : manifest.webuiPort;
+        final String url = "http://" + ip + ":" + port;
+        lanView.setText("同一局域网访问：" + url + "（点击复制）");
+        lanView.setVisibility(View.VISIBLE);
+        lanView.setOnClickListener(v -> {
+            ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("fnOS", url));
+            Toast.makeText(this, "已复制 " + url, Toast.LENGTH_SHORT).show();
+        });
     }
 
     private void pickLocalPackage() {
@@ -228,66 +539,86 @@ public class MainActivity extends Activity {
     protected void onActivityResult(int requestCode, int resultCode, Intent data) {
         super.onActivityResult(requestCode, resultCode, data);
         if (requestCode == REQ_LOCAL && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            localUri = data.getData();
-            startInstall(localUri);
+            startInstall(data.getData());
         }
     }
 
     private void startInstall(Uri local) {
         if (device == null || !device.isEligibleDevice() || busy) return;
+        final String user = userEdit.getText().toString().trim();
+        String pwd = passEdit.getText().toString();
+        if (user.isEmpty()) {
+            Toast.makeText(this, "请填写用户名", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        if (pwd.length() < 6) {
+            Toast.makeText(this, "密码至少 6 位", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Prefs.save(this, user, pwd);
+        FnLog.i(this, "开始安装 fnOS，账户=" + user);
+
         busy = true;
-        btnMain.setEnabled(false);
+        setMainEnabled(false);
         btnLocal.setEnabled(false);
-        btnOpen.setEnabled(false);
-        logView.setText("");
-        Manifest m = resolveManifest(manifest);
+        btnOpen.setVisibility(View.GONE);
+        progress.setVisibility(View.VISIBLE);
+        progress.setProgress(0);
+
+        // 首次安装把通知和保活一并拉起
+        if (Build.VERSION.SDK_INT >= 33) askNotify();
+        FnService.start(this);
+
+        final Manifest m = resolveManifest(manifest);
         manifest = m;
         final DeviceInfo d = device;
         final Manifest active = m;
         final Uri source = local;
         new Thread(() -> {
             try {
-                ui.post(() -> {
-                    setStatus("正在准备 fnOS " + active.fnosVersion + "...", Color.parseColor("#1D4ED8"));
-                    renderSteps(0, "");
-                });
+                ui.post(() -> setStatus("正在准备 fnOS " + active.fnosVersion + "…", BLUE));
                 File localFile = null;
-                if (source != null) {
-                    localFile = copyLocal(source);
-                }
+                if (source != null) localFile = copyLocal(source);
                 final File pkg = localFile;
                 String result = LocalBuilder.build(this, d, active, pkg,
                         (name, downloaded, total) -> ui.post(() -> {
                             int pct = total > 0 ? (int) (downloaded * 100 / total) : 0;
-                            setStatus("正在下载 fnOS · " + pct + "%", Color.parseColor("#1D4ED8"));
-                            renderSteps(1, downloaded / (1024 * 1024) + " / "
-                                    + (total > 0 ? total / (1024 * 1024) : "?") + " MiB");
+                            progress.setProgress(pct);
+                            setStatus("正在下载 fnOS · " + pct + "%　"
+                                    + downloaded / (1024 * 1024) + " / "
+                                    + (total > 0 ? total / (1024 * 1024) : "?") + " MiB", BLUE);
                         }),
                         (index, text) -> ui.post(() -> {
-                            renderSteps(index, text);
-                            setStatus(text, Color.parseColor("#1D4ED8"));
+                            setStatus(text, BLUE);
+                            progress.setProgress(Math.max(0, Math.min(100, index * 20)));
                         }));
+                FnLog.i(this, result);
                 ui.post(() -> {
-                    appendLog(result + "\n");
-                    setStatus("安装完成，可进入飞牛后台", Color.parseColor("#15803D"));
+                    busy = false;
                     done = true;
-                    btnMain.setText("重新安装 fnOS");
-                    btnMain.setEnabled(true);
-                    btnLocal.setEnabled(true);
-                    btnOpen.setEnabled(true);
+                    progress.setVisibility(View.GONE);
+                    refreshDone();
+                    if (!autoOpened) {
+                        autoOpened = true;
+                        openWebUi(true);
+                    }
                 });
             } catch (Exception e) {
+                FnLog.e(this, "安装未完成：" + e);
                 ui.post(() -> {
-                    appendLog("安装未完成：" + e.getMessage() + "\n");
-                    setStatus("安装未完成，可点重试", Color.parseColor("#B91C1C"));
-                    btnMain.setEnabled(true);
-                    btnLocal.setEnabled(true);
-                    btnOpen.setEnabled(LocalBuilder.isBuilt(this));
+                    busy = false;
+                    progress.setVisibility(View.GONE);
+                    setStatus("安装未完成：" + shortMsg(e), RED);
+                    refreshDone();
                 });
-            } finally {
-                busy = false;
             }
         }).start();
+    }
+
+    private static String shortMsg(Exception e) {
+        String m = e.getMessage();
+        if (m == null || m.isEmpty()) return e.getClass().getSimpleName();
+        return m.length() > 60 ? m.substring(0, 60) + "…" : m;
     }
 
     private File copyLocal(Uri uri) throws Exception {
@@ -304,8 +635,7 @@ public class MainActivity extends Activity {
                 total += n;
                 if (total % (8 * 1024 * 1024) < 65536) {
                     final long copied = total;
-                    ui.post(() -> setStatus("正在导入本地系统包 · " + copied / (1024 * 1024) + " MiB",
-                            Color.parseColor("#1D4ED8")));
+                    ui.post(() -> setStatus("正在导入本地系统包 · " + copied / (1024 * 1024) + " MiB", BLUE));
                 }
             }
         }
@@ -318,15 +648,17 @@ public class MainActivity extends Activity {
             Manifest fresh = Manifest.fetch(base.remoteManifest);
             if (!fresh.components.isEmpty()) return fresh;
         } catch (Exception e) {
-            ui.post(() -> appendLog("在线清单暂不可达，使用内置清单。\n"));
+            FnLog.w(this, "在线清单暂不可达，使用内置清单");
         }
         return base;
     }
 
-    private void openWebUi() {
+    private void openWebUi(boolean auto) {
         int port = manifest == null ? 5666 : manifest.webuiPort;
-        String ip = device == null ? "<手机IP>" : device.localIp;
+        String ip = device == null ? "" : device.localIp;
+        if (ip == null || ip.isEmpty() || "0.0.0.0".equals(ip)) ip = "127.0.0.1";
         String url = "http://" + ip + ":" + port;
+        FnLog.i(this, "打开后台 " + url);
         try {
             Intent intent = new Intent(this, WebUiActivity.class);
             intent.putExtra(WebUiActivity.EXTRA_URL, url);
@@ -338,25 +670,5 @@ public class MainActivity extends Activity {
                 Toast.makeText(this, "请手动打开 " + url, Toast.LENGTH_LONG).show();
             }
         }
-    }
-
-    private void configureSource() {
-        EditText input = new EditText(this);
-        input.setHint("https://.../manifest.json");
-        input.setText(manifest == null ? "" : manifest.remoteManifest);
-        input.setSingleLine(true);
-        new AlertDialog.Builder(this)
-                .setTitle("在线分发清单")
-                .setMessage("默认从 FnPocket 清单拉取系统组件；也可指向自建清单。点右上角标题可重新检测设备。")
-                .setView(input)
-                .setPositiveButton("保存", (dialog, which) -> {
-                    String url = input.getText().toString().trim();
-                    Manifest m = manifest == null ? Manifest.loadBundled(this) : manifest;
-                    m.remoteManifest = url;
-                    manifest = m;
-                    runProbe();
-                })
-                .setNegativeButton("取消", null)
-                .show();
     }
 }

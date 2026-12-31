@@ -39,13 +39,21 @@ public class WebUiActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " FnPocket/0.1.6");
+        s.setUserAgentString(s.getUserAgentString() + " FnPocket/0.2.0");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView v, String url) {
                 v.loadUrl(url);
                 return true;
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                // 安装前设定的账户密码，在登录/初始化页面自动填好，省去手输
+                fillAccount(v);
+                v.postDelayed(() -> fillAccount(v), 1200);
+                v.postDelayed(() -> fillAccount(v), 3000);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -89,6 +97,28 @@ public class WebUiActivity extends Activity {
                     .show();
         } else {
             web.loadUrl(url);
+        }
+    }
+
+    /** 只填空着的输入框：用户名填第一个文本框，所有密码框填同一个密码。 */
+    private void fillAccount(WebView v) {
+        String user = Prefs.user(this);
+        String pass = Prefs.pass(this);
+        String js = "(function(){var u=" + org.json.JSONObject.quote(user)
+                + ",p=" + org.json.JSONObject.quote(pass) + ";"
+                + "function f(el,val){try{var d=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');"
+                + "if(d&&d.set)d.set.call(el,val);else el.value=val;"
+                + "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                + "el.dispatchEvent(new Event('change',{bubbles:true}));}catch(e){}}"
+                + "var ins=[].slice.call(document.querySelectorAll('input'));"
+                + "var vis=ins.filter(function(i){return i.offsetParent!==null&&['checkbox','radio','hidden','submit','button'].indexOf(i.type)<0;});"
+                + "var txt=vis.filter(function(i){return i.type==='text'||i.type==='email'||i.type==='tel'||!i.type;});"
+                + "var pwd=vis.filter(function(i){return i.type==='password';});"
+                + "if(txt.length&&!txt[0].value)f(txt[0],u);"
+                + "pwd.forEach(function(i){if(!i.value)f(i,p);});})();";
+        try {
+            v.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
         }
     }
 

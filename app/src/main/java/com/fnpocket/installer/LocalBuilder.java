@@ -52,17 +52,20 @@ final class LocalBuilder {
             }
             pkg = localPackage;
         } else {
+            FnLog.i(ctx, "清单组件 " + c.name + "，源 " + c.url + " [" + c.offset + "+" + c.size + "]");
             progress.onStep(0, "检查 fnOS " + m.fnosVersion + " 系统镜像");
             checkSource(c);
             progress.onStep(1, "正在下载 fnOS 系统（可断点续传）");
             dlProgress.onProgress(c.name, 0, c.size);
             pkg = Downloader.download(c, cacheDir, dlProgress);
+            FnLog.i(ctx, "下载完成 " + pkg.getName() + " " + pkg.length() + " 字节");
         }
 
         progress.onStep(2, "校验系统镜像完整性");
         if (!Downloader.isGzip(pkg)) throw new Exception("镜像校验失败");
 
         progress.onStep(3, "解包并部署 fnOS 运行环境");
+        FnLog.i(ctx, "解包到 " + rootfs.getAbsolutePath());
         String p = pkg.getAbsolutePath();
         String r = rootfs.getAbsolutePath();
         Shell.Result res = Shell.sh("tar -xzf '" + p + "' -C '" + r + "' 2>&1");
@@ -75,10 +78,13 @@ final class LocalBuilder {
         }
 
         progress.onStep(4, "适配 Android 并生成用户态容器");
+        applyAdminAccount(ctx, rootfs);
+        FnLog.i(ctx, "适配端口 5666 / 15667 与访问码应答");
         ProotRuntime.ensure(ctx);
         writeStartScript(ctx, m, fnosDir, rootfs);
 
         progress.onStep(5, "启动 fnOS 后台");
+        FnLog.i(ctx, "写入启动脚本并拉起 PRoot 容器");
         String startResult = start(ctx, d, m);
         return "fnOS " + m.fnosVersion + " 已就绪。" + startResult;
     }
@@ -93,6 +99,40 @@ final class LocalBuilder {
         int code = conn.getResponseCode();
         conn.disconnect();
         if (code != 206 && code != 200) throw new Exception("官方源暂不可达 (HTTP " + code + ")");
+    }
+
+    /**
+     * fnOS 的账户就是 Linux 用户：/etc/passwd 里 uid 1000 的那一行即首位超级管理员。
+     * 装前设定的用户名密码在这里建好，进后台直接用同一套账密登录。
+     */
+    private static void applyAdminAccount(Context ctx, File rootfs) {
+        String user = Prefs.user(ctx);
+        String pass = Prefs.pass(ctx);
+        if (!user.matches("[a-z_][a-z0-9_-]{0,31}")) {
+            FnLog.w(ctx, "用户名不合规，跳过创建系统账户：" + user);
+            return;
+        }
+        File proot = new File(ctx.getFilesDir(), "runtime/bin/proot");
+        if (!proot.isFile()) return;
+        try {
+            // 口令通过临时文件喂给 chpasswd，避免命令拼接
+            File pw = new File(rootfs, "tmp/fnpocket-pw.txt");
+            if (pw.getParentFile() != null) pw.getParentFile().mkdirs();
+            writeText(pw, user + ":" + pass + "\n");
+            String bin = proot.getParentFile().getAbsolutePath();
+            String r = rootfs.getAbsolutePath();
+            String cmd = "export LD_LIBRARY_PATH=" + bin
+                    + "; export PROOT_LOADER=" + bin + "/loader"
+                    + "; export PROOT_LOADER_32=" + bin + "/loader32"
+                    + "; export PROOT_NO_SECCOMP=1"
+                    + "; if ! grep -q '^" + user + ":' " + r + "/etc/passwd; then "
+                    + bin + "/proot -0 -r " + r + " /usr/sbin/useradd -u 1000 -g 1000 -m -s /bin/bash -c 'fnOS admin' " + user + "; fi"
+                    + "; " + bin + "/proot -0 -r " + r + " /bin/sh -c 'chpasswd < /tmp/fnpocket-pw.txt; rm -f /tmp/fnpocket-pw.txt'";
+            Shell.Result res = Shell.sh(cmd + " 2>&1");
+            FnLog.i(ctx, "创建 fnOS 管理员 " + user + "：" + (res.ok() ? "成功" : "失败 " + res.output));
+        } catch (Exception e) {
+            FnLog.w(ctx, "创建 fnOS 管理员失败：" + e.getMessage());
+        }
     }
 
     /**
@@ -190,8 +230,11 @@ final class LocalBuilder {
         if (!script.isFile()) return "尚未完成安装。";
         Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
         if (!r.ok()) {
+            FnLog.e(ctx, "启动脚本失败：" + r.output);
             return "启动失败：" + r.output;
         }
+        FnLog.i(ctx, "启动脚本已执行：" + r.output.trim());
+        FnService.start(ctx);
         return "已启动，打开 http://" + d.localIp + ":" + m.webuiPort + " 进入飞牛后台。";
     }
 

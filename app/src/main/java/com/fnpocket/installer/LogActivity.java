@@ -1,0 +1,192 @@
+package com.fnpocket.installer;
+
+import android.app.Activity;
+import android.content.Intent;
+import android.graphics.Color;
+import android.graphics.Typeface;
+import android.graphics.drawable.GradientDrawable;
+import android.os.Bundle;
+import android.os.Environment;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.View;
+import android.widget.Button;
+import android.widget.LinearLayout;
+import android.widget.ScrollView;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.OutputStreamWriter;
+import java.text.SimpleDateFormat;
+import java.util.Date;
+import java.util.Locale;
+
+/** 运行日志：查看、导出成文件、一键分享反馈。 */
+public class LogActivity extends Activity {
+    private static final int MP = LinearLayout.LayoutParams.MATCH_PARENT;
+    private static final int WC = LinearLayout.LayoutParams.WRAP_CONTENT;
+
+    private TextView body;
+    private ScrollView scroll;
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState) {
+        super.onCreate(savedInstanceState);
+        setTitle("运行日志");
+
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Color.parseColor("#F5F6F8"));
+        root.setPadding(dp(14), dp(14), dp(14), dp(14));
+
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+
+        Button refresh = smallButton("刷新");
+        Button export = smallButton("导出并分享");
+        Button clear = smallButton("清空");
+        bar.addView(refresh, new LinearLayout.LayoutParams(0, WC, 1));
+        spacer(bar, dp(8));
+        bar.addView(export, new LinearLayout.LayoutParams(0, WC, 1.4f));
+        spacer(bar, dp(8));
+        bar.addView(clear, new LinearLayout.LayoutParams(0, WC, 1));
+        root.addView(bar);
+
+        scroll = new ScrollView(this);
+        GradientDrawable card = new GradientDrawable();
+        card.setColor(Color.WHITE);
+        card.setCornerRadius(dp(12));
+        scroll.setBackground(card);
+        body = new TextView(this);
+        body.setTextSize(11);
+        body.setTypeface(Typeface.MONOSPACE);
+        body.setTextColor(Color.parseColor("#1F2937"));
+        body.setTextIsSelectable(true);
+        body.setPadding(dp(12), dp(12), dp(12), dp(12));
+        body.setLineSpacing(0, 1.15f);
+        scroll.addView(body);
+        root.addView(scroll, new LinearLayout.LayoutParams(MP, 0, 1));
+
+        setContentView(root);
+
+        refresh.setOnClickListener(v -> load());
+        export.setOnClickListener(v -> export());
+        clear.setOnClickListener(v -> {
+            try {
+                FnLog.file(this).delete();
+            } catch (Exception ignored) {
+            }
+            FnLog.i(this, "日志已清空");
+            load();
+        });
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        load();
+    }
+
+    private void load() {
+        String log = FnLog.tail(this, 128 * 1024);
+        body.setText(TextUtils.isEmpty(log) ? "暂无日志" : log);
+        scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+    }
+
+    /** 把 App 日志和容器输出拼成一份完整报告，写到外部可访问目录并唤起系统分享。 */
+    private void export() {
+        StringBuilder sb = new StringBuilder();
+        sb.append("FnPocket 运行日志\n");
+        sb.append("时间：").append(new SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(new Date())).append("\n");
+        sb.append("应用版本：").append(version()).append("\n");
+        sb.append("设备：").append(android.os.Build.MANUFACTURER).append(" ").append(android.os.Build.MODEL)
+                .append(" / Android ").append(android.os.Build.VERSION.RELEASE)
+                .append(" / ").append(android.os.Build.SUPPORTED_ABIS.length > 0 ? android.os.Build.SUPPORTED_ABIS[0] : "?")
+                .append("\n\n");
+
+        sb.append("==== App 日志 ====\n");
+        String appLog = FnLog.tail(this, 128 * 1024);
+        sb.append(TextUtils.isEmpty(appLog) ? "（空）\n" : appLog);
+
+        File console = new File(getFilesDir(), "fnos/console.log");
+        if (console.isFile()) {
+            sb.append("\n==== 容器输出 ====\n");
+            sb.append(tailFile(console, 16 * 1024));
+        }
+
+        String text = sb.toString();
+        String name = "fnpocket-log-" + new SimpleDateFormat("yyyyMMdd-HHmmss", Locale.US).format(new Date()) + ".txt";
+        String path = null;
+        try {
+            File dir = new File(getExternalFilesDir(Environment.DIRECTORY_DOWNLOADS), "logs");
+            if (!dir.isDirectory()) dir.mkdirs();
+            File out = new File(dir, name);
+            try (OutputStreamWriter w = new OutputStreamWriter(new FileOutputStream(out), "UTF-8")) {
+                w.write(text);
+            }
+            path = out.getAbsolutePath();
+        } catch (Exception ignored) {
+        }
+        if (path != null) FnLog.i(this, "日志已导出：" + path);
+
+        Intent send = new Intent(Intent.ACTION_SEND);
+        send.setType("text/plain");
+        send.putExtra(Intent.EXTRA_SUBJECT, "FnPocket 运行日志");
+        send.putExtra(Intent.EXTRA_TEXT, text.length() > 60000 ? text.substring(0, 60000) + "\n…（已截断）" : text);
+        Intent chooser = Intent.createChooser(send, "分享日志");
+        try {
+            startActivity(chooser);
+        } catch (Exception e) {
+            Toast.makeText(this, path != null ? "已导出到 " + path : "分享失败", Toast.LENGTH_LONG).show();
+        }
+    }
+
+    private String version() {
+        try {
+            return getPackageManager().getPackageInfo(getPackageName(), 0).versionName;
+        } catch (Exception e) {
+            return "?";
+        }
+    }
+
+    private static String tailFile(File f, int maxBytes) {
+        try (java.io.RandomAccessFile raf = new java.io.RandomAccessFile(f, "r")) {
+            long len = raf.length();
+            long start = Math.max(0, len - maxBytes);
+            byte[] buf = new byte[(int) (len - start)];
+            raf.seek(start);
+            raf.readFully(buf);
+            return new String(buf, "UTF-8");
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    private Button smallButton(String label) {
+        Button b = new Button(this);
+        b.setText(label);
+        b.setTextSize(13);
+        b.setTextColor(Color.parseColor("#1D4ED8"));
+        b.setAllCaps(false);
+        b.setBackground(rounded(Color.parseColor("#E8F0FE"), dp(10)));
+        return b;
+    }
+
+    private void spacer(LinearLayout parent, int w) {
+        View v = new View(this);
+        parent.addView(v, new LinearLayout.LayoutParams(w, 1));
+    }
+
+    private GradientDrawable rounded(int color, int radius) {
+        GradientDrawable g = new GradientDrawable();
+        g.setColor(color);
+        g.setCornerRadius(radius);
+        return g;
+    }
+
+    private int dp(int v) {
+        return (int) (v * getResources().getDisplayMetrics().density + 0.5f);
+    }
+}
