@@ -1,0 +1,42 @@
+{
+  "codename": "alioth",
+  "name": "Redmi K40 / K40 5G / POCO F3 / Mi 11X",
+  "soc": "Qualcomm SM8250-AC Snapdragon 870",
+  "status": "upstream-verified",
+  "upstream": "https://github.com/qwer1234-1234/K40-fnOS",
+  "upstream_version": "V3.1.0",
+  "fnos_baseline": "1.2.1011",
+  "kernel": "7.2.2-alioth #49",
+  "partitions": {
+    "fnos_root": {
+      "filesystem": "ext4",
+      "min_size_gib": 12,
+      "recommended_size_gib": 24,
+      "note": "系统盘，安装时会清空；必须由用户预先创建"
+    },
+    "fnos_vol": {
+      "filesystem": "unformatted",
+      "note": "存储池，进入 fnOS 后创建"
+    }
+  },
+  "webui": {
+    "http": 5666,
+    "https": 5667,
+    "default_user": "admin",
+    "note": "公开默认密码，首次登录必须修改"
+  },
+  "features": [
+    "原生 CPU/GPU 调度",
+    "Hexagon NPU 相册 AI 加速",
+    "Wi-Fi 与 4G/5G 移动网络管理",
+    "UPS 充电上下限与 USB 直供",
+    "温控策略",
+    "触屏桌面与虚拟键盘"
+  ],
+  "limitations": [
+    "仅限 alioth 平台，其他骁龙 870 机型不可直接通用",
+    "USB 2.0 限制外接硬盘带宽",
+    "长期插电需关注电池与散热",
+    "影视媒体库封面缩略图仍为空"
+  ]
+}

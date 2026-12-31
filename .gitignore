@@ -1,0 +1,17 @@
+# 刷机包与镜像（体积大，走 Release 分发）
+*.zip
+*.zip.001
+*.zip.002
+*.img
+*.img.gz
+*.tar.gz
+*.iso
+
+# 备份与个人数据
+backup/
+SHA256SUMS.txt
+
+# 临时目录
+tmp/
+*.log
+.DS_Store
