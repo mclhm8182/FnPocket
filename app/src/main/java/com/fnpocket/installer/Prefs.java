@@ -36,10 +36,10 @@ final class Prefs {
         return p;
     }
 
-    /** 预留给飞牛系统的存储空间（GB），默认 8 GB，可选 4/8/16/32 */
+    /** 预留给飞牛系统的存储空间（GB），默认 8 GB，档位 4/8/16/32 起按手机空间向上扩展 */
     static int storeGb(Context ctx) {
         int v = sp(ctx).getInt(KEY_STOREMB, 8);
-        return (v == 4 || v == 8 || v == 16 || v == 32) ? v : 8;
+        return (v >= 1 && v <= 1024) ? v : 8;
     }
 
     static void setStoreGb(Context ctx, int gb) {

@@ -6,12 +6,19 @@ import java.util.List;
 /** 设备自检结果与准入判定（免 Root、免刷机） */
 class DeviceInfo {
     static class Check {
+        static final int PASS = 0;
+        static final int WARN = 1;
+        static final int FAIL = 2;
+
         final String title;
-        final String detail;
-        final int state; // 0=PASS 1=WARN 2=FAIL
-        Check(String title, String detail, int state) {
+        final String requirement; // 最低要求 / 建议要求
+        final String actual;      // 当前设备实际情况
+        final int state;          // 0=通过 1=提醒(不影响安装) 2=不通过(禁止安装)
+
+        Check(String title, String requirement, String actual, int state) {
             this.title = title;
-            this.detail = detail;
+            this.requirement = requirement;
+            this.actual = actual;
             this.state = state;
         }
     }
@@ -33,7 +40,7 @@ class DeviceInfo {
 
     boolean isEligibleDevice() {
         for (Check c : checks) {
-            if (c.state == 2) return false;
+            if (c.state == Check.FAIL) return false;
         }
         return true;
     }

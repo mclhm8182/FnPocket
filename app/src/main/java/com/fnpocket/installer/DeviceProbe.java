@@ -46,7 +46,7 @@ final class DeviceProbe {
         d.rootAvailable = Shell.root("id -u").output.equals("0");
         d.shizukuAvailable = false; // 运行时由 Shizuku 授权桥接探测
         d.localIp = findLocalIp();
-        evaluate(d);
+        evaluate(d, Prefs.storeGb(ctx));
         return d;
     }
 
@@ -103,40 +103,61 @@ final class DeviceProbe {
         return "<手机IP>";
     }
 
-    private static void evaluate(DeviceInfo d) {
+    private static void evaluate(DeviceInfo d, int quotaGb) {
         boolean arm64 = "arm64-v8a".equals(d.abi);
         boolean x64 = "x86_64".equals(d.abi);
         d.checks.add(new DeviceInfo.Check("处理器架构",
-                d.abi.isEmpty() ? "未知" : (x64 ? d.abi + "（可体验界面，运行需 arm64）" : d.abi),
-                arm64 ? 0 : (x64 ? 1 : 2)));
+                "arm64-v8a（64 位 ARM）",
+                d.abi.isEmpty() ? "未知" : (x64 ? d.abi + "（仅可体验界面，运行需 arm64）" : d.abi),
+                arm64 ? DeviceInfo.Check.PASS : (x64 ? DeviceInfo.Check.WARN : DeviceInfo.Check.FAIL)));
 
         d.checks.add(new DeviceInfo.Check("Android 版本",
-                "Android " + d.androidRelease + " (API " + d.sdk + ")",
-                d.sdk >= 26 ? 0 : 2));
+                "Android 8.0 及以上（API ≥ 26）",
+                "Android " + d.androidRelease + "（API " + d.sdk + "）",
+                d.sdk >= 26 ? DeviceInfo.Check.PASS : DeviceInfo.Check.FAIL));
 
         int major = parseKernelMajor(d.kernelVersion);
         d.checks.add(new DeviceInfo.Check("Linux 内核",
-                major > 0 ? shortKernel(d.kernelVersion) + "（要求主版本 4 以上，仅提示）" : "未知",
-                major >= 4 ? 0 : 1));
+                "主版本 ≥ 4（建议项，不满足仅提醒）",
+                major > 0 ? shortKernel(d.kernelVersion) : "未知",
+                major >= 4 ? DeviceInfo.Check.PASS : DeviceInfo.Check.WARN));
 
-        long ramGb = d.totalRamBytes / (1024L * 1024L * 1024L);
         d.checks.add(new DeviceInfo.Check("运行内存",
-                ramGb + " GiB（建议 4 GiB 以上）",
-                d.totalRamBytes >= 3L * 1024 * 1024 * 1024 ? 0 : 2));
+                "最低 3 GiB（建议 4 GiB 以上）",
+                String.format(java.util.Locale.US, "%.1f GiB", d.totalRamBytes / 1073741824.0),
+                d.totalRamBytes >= 3L * 1024 * 1024 * 1024 ? DeviceInfo.Check.PASS : DeviceInfo.Check.FAIL));
 
-        long freeGb = d.availableBytes / (1024L * 1024L * 1024L);
-        d.checks.add(new DeviceInfo.Check("可用存储",
-                freeGb + " GiB（安装包解压需约 5 GiB）",
-                d.availableBytes >= 6L * 1024 * 1024 * 1024 ? 0 : 2));
+        d.checks.add(storageCheck(d.availableBytes, quotaGb));
 
         d.checks.add(new DeviceInfo.Check("电量与充电",
+                "充电中或电量 ≥ 50%（建议项，不满足仅提醒）",
                 (d.batteryLevel < 0 ? "电量未知" : d.batteryLevel + "%")
-                        + (d.charging ? " · 充电中" : " · 未充电（建议 50% 以上或接电源，仅提醒）"),
-                (d.charging || d.batteryLevel >= 50) ? 0 : 1));
+                        + (d.charging ? " · 充电中" : " · 未充电"),
+                (d.charging || d.batteryLevel >= 50) ? DeviceInfo.Check.PASS : DeviceInfo.Check.WARN));
 
         d.checks.add(new DeviceInfo.Check("运行环境",
+                "免 Root 即可运行（Root / Shizuku 为可选增强）",
                 d.rootAvailable ? "Root 已就绪" : (d.shizukuAvailable ? "Shizuku 已授权" : "普通应用模式"),
-                0));
+                DeviceInfo.Check.PASS));
+    }
+
+    /** 系统镜像下载包约 2 GiB（实测 1.90 GiB），解压后的 rootfs 实测约 5.7 GiB，按 6 GiB 计 */
+    static final double SYSTEM_PACKAGE_GIB = 2.0;
+    static final double SYSTEM_ROOTFS_GIB = 6.0;
+
+    /** 首次安装所需总空间 = 系统镜像下载包 + 解压后的系统文件 + 给“存储空间 1”预留的配额 */
+    static double minStorageGiB(int quotaGb) {
+        return SYSTEM_PACKAGE_GIB + SYSTEM_ROOTFS_GIB + quotaGb;
+    }
+
+    static DeviceInfo.Check storageCheck(long availableBytes, int quotaGb) {
+        double need = minStorageGiB(quotaGb);
+        long needBytes = (long) (need * 1073741824.0);
+        return new DeviceInfo.Check("可用存储",
+                String.format(java.util.Locale.US,
+                        "最低 %.0f GiB（系统镜像 2 GiB + 解压约 6 GiB + 预留配额 %d GiB）", need, quotaGb),
+                String.format(java.util.Locale.US, "%.1f GiB", availableBytes / 1073741824.0),
+                availableBytes >= needBytes ? DeviceInfo.Check.PASS : DeviceInfo.Check.FAIL);
     }
 
     /** 取内核版本号开头一段，如 4.19.157-perf+，避免整行 /proc/version 太长 */

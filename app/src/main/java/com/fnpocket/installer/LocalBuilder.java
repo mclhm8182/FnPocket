@@ -86,12 +86,22 @@ final class LocalBuilder {
 
         progress.onStep(3, "解包并部署 fnOS 运行环境");
         FnLog.i(ctx, "解包到 " + rootfs.getAbsolutePath());
-        String p = pkg.getAbsolutePath();
-        String r = rootfs.getAbsolutePath();
-        Shell.Result res = Shell.sh("tar -xzf '" + p + "' -C '" + r + "' 2>&1");
-        if (!res.ok()) {
-            res = Shell.sh("gzip -dc '" + p + "' | tar -x -C '" + r + "' 2>&1");
-            if (!res.ok()) throw new Exception("解包失败：" + res.output);
+        // 首次解包（或旧版本 toybox tar 半途失败留下残骸）时先清空 rootfs，避免残留只读目录/半截文件；
+        // 已成功解包过的 rootfs 保留，重装时直接覆盖部署，不丢已有数据。
+        File rootMark = new File(rootfs, ".fnpocket-rootfs-ok");
+        if (!rootMark.isFile()) {
+            cleanTree(ctx, rootfs);
+            rootfs.mkdirs();
+        }
+        // 用自带的 Java tar 解析器：Android 的 toybox tar 会拒绝包内绝对路径符号链接与硬链接，真机解包必失败
+        try {
+            TarExtractor.extract(pkg, rootfs, bytes -> progress.onStep(3,
+                    String.format(java.util.Locale.US, "正在解包系统文件 · 已写入 %.1f GiB",
+                            bytes / 1073741824.0)));
+            writeText(rootMark, "ok");
+        } catch (Exception e) {
+            FnLog.w(ctx, "解包失败：" + e.getMessage());
+            throw new Exception("解包失败：" + e.getMessage());
         }
         if (!new File(rootfs, "etc").isDirectory() && !new File(rootfs, "bin").isDirectory()) {
             throw new Exception("rootfs 结构异常");
@@ -108,6 +118,31 @@ final class LocalBuilder {
         FnLog.i(ctx, "写入启动脚本并拉起 PRoot 容器");
         String startResult = start(ctx, d, m);
         return "fnOS " + m.fnosVersion + " 已就绪。" + startResult;
+    }
+
+    /** 递归删除目录（不跟随符号链接，避免 rootfs 里的绝对链接把删除带出目录外） */
+    private static void cleanTree(Context ctx, File dir) {
+        try {
+            java.nio.file.Path root = dir.toPath();
+            if (!java.nio.file.Files.exists(root)) return;
+            java.nio.file.Files.walkFileTree(root, new java.nio.file.SimpleFileVisitor<java.nio.file.Path>() {
+                @Override
+                public java.nio.file.FileVisitResult visitFile(java.nio.file.Path file,
+                        java.nio.file.attribute.BasicFileAttributes attrs) throws java.io.IOException {
+                    java.nio.file.Files.deleteIfExists(file);
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+
+                @Override
+                public java.nio.file.FileVisitResult postVisitDirectory(java.nio.file.Path d, java.io.IOException e)
+                        throws java.io.IOException {
+                    java.nio.file.Files.deleteIfExists(d);
+                    return java.nio.file.FileVisitResult.CONTINUE;
+                }
+            });
+        } catch (Exception e) {
+            FnLog.w(ctx, "清理旧 rootfs 失败：" + e.getMessage());
+        }
     }
 
     /**

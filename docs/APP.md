@@ -1,11 +1,11 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.5.0.apk`（约 676 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥与兼容层）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.5.1.apk`（约 695 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥、PRoot 运行时与 Java 解包器）。
 
 ## 使用流程
 
 1. 打开即自检：arm64-v8a、Android 版本、Linux 内核、内存、可用存储、电量、运行环境。
-2. 主界面「存储空间」卡片实时读出手机可用空间（如「手机可用 11.2 GB」），滑动条按 4 / 8 / 16 / 32 GB 档位选预留上限，超过可用空间的档位置灰不可选；所选容量写入卷声明 `quotaGb`。
+2. 主界面「存储空间」卡片实时读出手机可用空间（如「手机可用 11.2 GB」），滑动条从 4 GB 起按 4/8/16/32 GB 排列，空间更大的手机自动扩展 64/128/256/512 GB 档位；超出可用空间的档位置灰不可选，刻度文字的中心与滑块实际停靠点用同一坐标公式计算（不再按等分格子居中导致错位）；所选容量写入卷声明 `quotaGb`。
 3. 主界面「运行权限」含通知权限、后台保活、电池优化与「手机存储共享」：Android 11+ 点一下跳到「所有文件访问」授权页，授权后手机 `/sdcard` 会挂进飞牛 `存储空间 1/手机存储`。
 4. 点「一键安装 fnOS」后自动执行六步：检查镜像 → 下载 fnOS → 校验完整性 → 解包部署 → 适配 Android → 启动后台。
 5. 也可点「导入本地系统包」，从手机文件管理器选已下载的官方 `TRIMFS.TGZ`，跳过下载、校验 MD5 后直接部署。
@@ -47,7 +47,7 @@
 
 ## v0.4.0 新增
 
-- **存储空间预置且可选容量**：安装阶段在 rootfs 建 `/vol1/1000/.@#local/trash` 和 `/vol1/1000/手机存储`，按 `Prefs.storeGb()` 写 `volumes.json`；首次启动自动修正权限并向 PostgreSQL `trim` 库登记 `mount`/`user_storage`。主界面用 `StatFs(getFilesDir())` 读手机可用空间，`SeekBar` 按 4/8/16/32 GB 档位选择，超过可用空间的档位不可选、滑动会自动夹到最大可选值。
+- **存储空间预置且可选容量**：安装阶段在 rootfs 建 `/vol1/1000/.@#local/trash` 和 `/vol1/1000/手机存储`，按 `Prefs.storeGb()` 写 `volumes.json`；首次启动自动修正权限并向 PostgreSQL `trim` 库登记 `mount`/`user_storage`。主界面用 `StatFs(getFilesDir())` 读手机可用空间，`SeekBar` 档位随可用空间自动扩展（4/8/16/32 固定提供，64/128/256/512 按 `可用空间 - 8 GiB 系统占用` 逐级开放），超过可用空间的档位不可选、滑动会自动夹到最大可选值；刻度由 `TickLabelsView` 按与 `SeekBar` 相同的 `paddingLeft + (width - paddingLeft - paddingRight) * i / max` 公式绘制，保证每个档位文字正对滑块。
 - **文件管理打通**：compat 层伪造 `/vol1` 挂载项并覆盖 `is_on_root_partition()`，配合 `perm_access.so` / `volume_semantics.so`，文件管理可列出卷、新建/删除文件夹、回收站生效；存储页显示「存储空间 1 正常 Basic，容量 X / 8 GB」。
 - **手机存储共享**：`AndroidManifest.xml` 增加 `MANAGE_EXTERNAL_STORAGE`（及低版本 `READ_EXTERNAL_STORAGE`），主界面新增「手机存储共享」行；启动脚本条件绑定手机存储到 `/vol1/1000/手机存储`，文件管理里直接读写手机相册与下载目录；容量统计跳过该目录。
 - **应用商店与手动安装**：容器内 `trim_app_center` 上游 TLS 正常后应用列表可加载、官方应用可下载安装；「手动安装」支持从手机存储目录选择 `.fpk`（校验、未验证提示流程正常）。
@@ -76,6 +76,10 @@
 - **下载包复用与存放位置（v0.5.0）**：`LocalBuilder.packageDir()` 优先使用 `Environment.getExternalStoragePublicDirectory(DIRECTORY_DOWNLOADS)/FnPocket/`，无权限时回退 `files/fnos/cache`；`Downloader.download()` 命中哈希校验通过的同名 `.bin` 就直接复用，`LocalBuilder.build()` 在下载前还会用 `Downloader.findExisting()` 在公共目录与私有缓存里先找一遍，命中则跳过下载，直接进入校验/解包。重装、卸载重装（文件还在 Download 里）都不用重新下载 2 GB。
 - **下载预计时间（v0.5.0）**：`MainActivity.estimateEta()` 按 1 秒窗口对速度做 0.7/0.3 滑动平均，状态栏显示「正在下载 fnOS · 45%　893 / 1949 MiB　剩余约 21 分 30 秒」，完成后显示「已完成」。
 - **自适应图标（v0.5.0）**：`res/mipmap-anydpi-v26/ic_launcher.xml`（background `@color/ic_launcher_background` + foreground `@mipmap/ic_launcher_foreground`），前景按 108 dp 画布、图形高约 47 dp 居中，安全区外留足裁切余量；清单增加 `android:roundIcon`。
+- **真机解包修复（v0.5.1）**：Android 自带的 `/system/bin/tar`（toybox）会拒绝创建指向 rootfs 外部的符号链接（Debian rootfs 中 `/usr/bin/awk -> /etc/alternatives/awk`、`/lib/systemd/systemd` 等成百上千条），并把包内硬链接报 `Permission denied`，真机解包直接失败。改为自带 `TarExtractor`：gzip 仍由系统 `gzip -dc` 原生解压，tar 头由 Java 解析，支持目录/普通文件/绝对与相对符号链接/硬链接（失败回退为复制）/GNU 长文件名/PAX 扩展头，并按包头恢复权限位（含可执行位）；首次解包或检测到旧版本残留时先用 NIO 不跟随符号链接地清空 rootfs，成功后写 `.fnpocket-rootfs-ok` 标记，重装时保留已解包内容直接覆盖部署。已在桌面 JVM 与 Android 模拟器（dalvikvm）上验证绝对链接、硬链接、长文件名、中文文件名与 750 权限恢复。
+- **设备检查逐项写清要求（v0.5.1）**：每条检查拆成标题 + `要求：…` + `当前：…`，左侧和右侧分别用绿色 `✓ 通过` / 琥珀色 `! 提醒（不影响安装）` / 红色 `✕ 不通过` 标出；只有 `✕` 项（非 arm64、Android < 8.0、内存 < 3 GiB、可用存储不足）会禁用安装按钮。各条要求：处理器架构 `arm64-v8a`；Android 版本 `Android 8.0 及以上（API ≥ 26）`；Linux 内核 `主版本 ≥ 4`（建议项）；运行内存 `最低 3 GiB（建议 4 GiB 以上）`；可用存储 `最低 (2 GiB 镜像 + 6 GiB 解压 + 所选预留配额) GiB`；电量与充电 `充电中或电量 ≥ 50%`（建议项）；运行环境 `免 Root 即可运行（Root / Shizuku 为可选增强）`。
+- **存储空间滑块刻度对齐（v0.5.1）**：原来刻度文字用 4 个等宽 TextView 居中，滑块停靠位置按 `paddingLeft + (width - 2*padding) * progress / max` 绘制，两者坐标系不同导致「8 GB 文字在滑块右边」。现改为 `TickLabelsView` 用与 `SeekBar` 完全相同的公式和左右边距（16 dp）绘制刻度，并在模拟器上逐像素核对：8 GB 时滑块中心与文字中心同为 x=400，16 GB 时分别为 x=679 / x=680.5（1080 px 截图）。
+- **大容量手机档位扩展（v0.5.1）**：不再固定上限 32 GB。4/8/16/32 GB 始终提供，随后按手机可用空间逐级翻倍开放 64/128/256/512 GB（最多 1024 GB）；可留给卷的额度 = 手机可用空间 − 8 GiB（镜像 2 GiB + 解压 6 GiB），滑块最大档自动夹到能放下的最大档位，空余空间足够的 128 GB 手机可选到 64 GB，256 GB 以上手机可选到 128 GB 及以上；档位多时刻度字号自动缩到 10/9 sp 防止互相挤压。
 - **WebView 版本**：fnOS 1.2 前端使用了可选链等语法，Android System WebView 低于 Chromium 80 会直接报 `SyntaxError` 卡在加载图。`WebUiActivity` 启动时会读 UA 里的 `Chrome/<版本>`，过低就弹窗提示升级或改用系统浏览器打开。
 - **架构**：内置的 PRoot、loader、libtalloc 均为 arm64，x86_64 设备只能体验界面，走不到启动那一步（自检里会标成警告）。
 - **依赖内核的能力不可用**：PRoot 跑在 App 沙盒里，Docker、磁盘管理、硬件转码、SMB 挂载之类需要真实内核或特权的东西拿不到。

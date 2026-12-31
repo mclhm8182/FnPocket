@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
     private TextView statusText;
     private ProgressBar progress;
     private TextView checkSummary;
-    private TextView checkDetail;
+    private LinearLayout checkList;
     private TextView rowNotifyState;
     private TextView rowKeepState;
     private TextView rowBatteryState;
@@ -204,25 +204,34 @@ public class MainActivity extends Activity {
             show.setText(passVisible ? "隐藏密码" : "显示密码");
         });
 
-        // ①.5 存储空间大小：读取手机真实可用空间，用滑动条按 4/8/16/32 GB 档位选择
+        // ①.5 存储空间大小：读取手机真实可用空间，用滑动条按档位选择（小空间 4/8/16/32，大空间自动扩展）
         LinearLayout storeCard = card("#FFFFFF");
         storeCard.addView(sectionTitle("存储空间", "从手机剩余空间里划一块给飞牛系统，进入系统即是一个可用的存储空间"), lp(MP, WC));
 
-        final int[] storeChoices = {4, 8, 16, 32};
         double freeGb = 0;
         try {
             StatFs sf = new StatFs(getFilesDir().getAbsolutePath());
             freeGb = sf.getAvailableBytes() / 1073741824.0;
         } catch (Exception ignore) {
         }
-        // 手机可用空间决定可选上限：超过剩余空间的档位置灰不可选
+        // 档位不再固定死在 32 GB：4/8/16/32 始终提供，手机空间大的继续按 64/128/256/512 GB 往上扩展。
+        // 可留给卷的空间 = 手机可用空间 - 系统镜像与解压占用（DeviceProbe 里的固定开销）。
+        double quotaRoom = freeGb - DeviceProbe.SYSTEM_PACKAGE_GIB - DeviceProbe.SYSTEM_ROOTFS_GIB;
+        int topTier = 32;
+        while (topTier < 1024 && topTier * 2 <= quotaRoom) topTier *= 2;
+        java.util.List<Integer> tierList = new java.util.ArrayList<>();
+        for (int v = 4; v <= topTier; v *= 2) tierList.add(v);
+        final int[] storeChoices = new int[tierList.size()];
+        for (int i = 0; i < storeChoices.length; i++) storeChoices[i] = tierList.get(i);
+        // 手机可用空间决定可选上限：超过剩余空间的档位置灰不可选；空间紧张时至少保留最小档位
         int maxIdx = 0;
         for (int i = 0; i < storeChoices.length; i++) {
-            if (storeChoices[i] <= freeGb) maxIdx = i;
+            if (storeChoices[i] <= quotaRoom) maxIdx = i;
         }
-        int selIdx = 1;
+        int savedGb = Prefs.storeGb(this);
+        int selIdx = Math.min(1, storeChoices.length - 1);
         for (int i = 0; i < storeChoices.length; i++) {
-            if (storeChoices[i] == Prefs.storeGb(this)) selIdx = i;
+            if (storeChoices[i] <= savedGb) selIdx = i;
         }
         if (selIdx > maxIdx) selIdx = maxIdx;
 
@@ -246,35 +255,29 @@ public class MainActivity extends Activity {
         final SeekBar slider = new SeekBar(this);
         slider.setMax(storeChoices.length - 1);
         slider.setProgress(selIdx);
-        slider.setPadding(0, dp(6), 0, dp(2));
+        // 左右留出拇指半径：轨道起止点与下方刻度共用同一对边距
+        final int edge = dp(16);
+        slider.setPadding(edge, dp(6), edge, dp(2));
         if (Build.VERSION.SDK_INT >= 21) {
             slider.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
             slider.setThumbTintList(android.content.res.ColorStateList.valueOf(BLUE));
         }
         storeCard.addView(slider, lp(MP, WC));
 
-        // 滑动节点刻度：4 / 8 / 16 / 32 GB
-        LinearLayout tickRow = new LinearLayout(this);
-        tickRow.setOrientation(LinearLayout.HORIZONTAL);
-        final TextView[] ticks = new TextView[storeChoices.length];
-        for (int i = 0; i < storeChoices.length; i++) {
-            TextView tick = new TextView(this);
-            tick.setText(storeChoices[i] + " GB");
-            tick.setTextSize(11);
-            tick.setGravity(Gravity.CENTER);
-            tick.setTag(storeChoices[i]);
-            tickRow.addView(tick, new LinearLayout.LayoutParams(0, WC, 1f));
-            ticks[i] = tick;
-        }
-        storeCard.addView(tickRow, lp(MP, WC));
+        // 滑动节点刻度：中心与滑块实际停靠位置一一对应（档位随手机空间自动扩展）
+        String[] tickLabels = new String[storeChoices.length];
+        for (int i = 0; i < storeChoices.length; i++) tickLabels[i] = storeChoices[i] + " GB";
+        final TickLabelsView tickView = new TickLabelsView(this, tickLabels);
+        tickView.setEdges(edge, edge);
+        storeCard.addView(tickView, lp(MP, WC));
 
         storeNote = new TextView(this);
         storeNote.setTextSize(11);
         storeNote.setTextColor(Color.parseColor("#9CA3AF"));
         storeNote.setPadding(0, dp(8), 0, 0);
-        storeNote.setText(freeGb < storeChoices[0]
-                ? "手机可用空间不足 4 GB，清理后再安装体验更好"
-                : "滑动选择，默认 8 GB；灰色档位超过手机当前可用空间");
+        storeNote.setText(quotaRoom < storeChoices[0]
+                ? "手机可用空间不足以同时容纳系统镜像、解压文件与预留空间，建议清理后再安装"
+                : "滑动选择，默认 8 GB；空间更大的手机自动提供 64 / 128 / 256 GB 等档位，灰色档位超出当前可用空间");
         storeCard.addView(storeNote, lp(MP, WC));
 
         root.addView(storeCard, cardLp());
@@ -285,12 +288,7 @@ public class MainActivity extends Activity {
             public void run() {
                 int idx = curIdx[0];
                 valueTv.setText(storeChoices[idx] + " GB");
-                for (int i = 0; i < ticks.length; i++) {
-                    boolean usable = i <= selMax;
-                    boolean on = i == idx;
-                    ticks[i].setTextColor(on ? BLUE : (usable ? GRAY : Color.parseColor("#D1D5DB")));
-                    ticks[i].setTypeface(null, on ? Typeface.BOLD : Typeface.NORMAL);
-                }
+                tickView.setState(idx, selMax);
             }
         };
         slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
@@ -303,6 +301,7 @@ public class MainActivity extends Activity {
                 curIdx[0] = progress;
                 Prefs.setStoreGb(MainActivity.this, storeChoices[progress]);
                 renderStore.run();
+                refreshStorageCheck();
             }
 
             @Override
@@ -335,16 +334,14 @@ public class MainActivity extends Activity {
         checkSummary.setTextColor(DARK);
         checkSummary.setTypeface(null, Typeface.BOLD);
         chkCard.addView(checkSummary, lp(MP, WC));
-        checkDetail = new TextView(this);
-        checkDetail.setTextSize(12);
-        checkDetail.setTextColor(Color.parseColor("#374151"));
-        checkDetail.setLineSpacing(0, 1.25f);
-        checkDetail.setPadding(0, dp(8), 0, 0);
-        checkDetail.setVisibility(View.GONE);
-        chkCard.addView(checkDetail, lp(MP, WC));
+        checkList = new LinearLayout(this);
+        checkList.setOrientation(LinearLayout.VERTICAL);
+        checkList.setPadding(0, dp(8), 0, 0);
+        checkList.setVisibility(View.GONE);
+        chkCard.addView(checkList, lp(MP, WC));
         chkCard.setOnClickListener(v -> {
-            boolean unfold = checkDetail.getVisibility() != View.VISIBLE;
-            checkDetail.setVisibility(unfold ? View.VISIBLE : View.GONE);
+            boolean unfold = checkList.getVisibility() != View.VISIBLE;
+            checkList.setVisibility(unfold ? View.VISIBLE : View.GONE);
         });
         root.addView(chkCard, cardLp());
 
@@ -656,22 +653,116 @@ public class MainActivity extends Activity {
             ui.post(() -> {
                 device = d;
                 manifest = m;
-                StringBuilder sb = new StringBuilder();
-                int pass = 0;
-                int warn = 0;
-                for (DeviceInfo.Check c : d.checks) {
-                    if (c.state == 0) pass++;
-                    if (c.state == 1) warn++;
-                    sb.append(c.state == 0 ? "✓ " : (c.state == 1 ? "· " : "✕ "))
-                            .append(c.title).append("　").append(c.detail).append("\n");
-                }
-                checkDetail.setText(sb.toString().trim());
-                checkSummary.setText("设备检查　" + pass + " / " + d.checks.size() + " 项通过"
-                        + (warn > 0 ? "，" + warn + " 项提醒（不影响安装）" : "") + " · 点击查看");
+                renderChecks(d.checks);
+                updateCheckSummary();
                 done = LocalBuilder.isBuilt(this);
                 refreshDone();
             });
         }).start();
+    }
+
+    private void updateCheckSummary() {
+        if (device == null) return;
+        int pass = 0;
+        int warn = 0;
+        for (DeviceInfo.Check c : device.checks) {
+            if (c.state == DeviceInfo.Check.PASS) pass++;
+            if (c.state == DeviceInfo.Check.WARN) warn++;
+        }
+        checkSummary.setText("设备检查　" + pass + " / " + device.checks.size() + " 项通过"
+                + (warn > 0 ? "，" + warn + " 项提醒（不影响安装）" : "") + " · 点击查看");
+    }
+
+    /** 滑动条改了预留配额后，重新按“镜像 + 解压 + 预留”评估可用存储是否达标 */
+    private void refreshStorageCheck() {
+        if (device == null) return;
+        DeviceInfo.Check sc = DeviceProbe.storageCheck(device.availableBytes, Prefs.storeGb(this));
+        boolean replaced = false;
+        for (int i = 0; i < device.checks.size(); i++) {
+            if ("可用存储".equals(device.checks.get(i).title)) {
+                device.checks.set(i, sc);
+                replaced = true;
+                break;
+            }
+        }
+        if (!replaced) device.checks.add(sc);
+        renderChecks(device.checks);
+        updateCheckSummary();
+        refreshDone();
+    }
+
+    private void renderChecks(java.util.List<DeviceInfo.Check> checks) {
+        checkList.removeAllViews();
+        int green = Color.parseColor("#15803D");
+        int amber = Color.parseColor("#B45309");
+        int red = Color.parseColor("#B91C1C");
+        for (int i = 0; i < checks.size(); i++) {
+            DeviceInfo.Check c = checks.get(i);
+            final int color = c.state == DeviceInfo.Check.PASS ? green
+                    : (c.state == DeviceInfo.Check.WARN ? amber : red);
+            String icon = c.state == DeviceInfo.Check.PASS ? "✓"
+                    : (c.state == DeviceInfo.Check.WARN ? "!" : "✕");
+            String verdict = c.state == DeviceInfo.Check.PASS ? "通过"
+                    : (c.state == DeviceInfo.Check.WARN ? "提醒（不影响安装）" : "不通过");
+
+            LinearLayout row = new LinearLayout(this);
+            row.setOrientation(LinearLayout.HORIZONTAL);
+            row.setPadding(0, i == 0 ? dp(4) : dp(8), 0, 0);
+
+            TextView ic = new TextView(this);
+            ic.setText(icon);
+            ic.setTextSize(15);
+            ic.setTypeface(null, Typeface.BOLD);
+            ic.setTextColor(color);
+            ic.setGravity(Gravity.CENTER_HORIZONTAL);
+            row.addView(ic, new LinearLayout.LayoutParams(dp(22), WC));
+
+            LinearLayout body = new LinearLayout(this);
+            body.setOrientation(LinearLayout.VERTICAL);
+            body.setPadding(dp(4), 0, 0, 0);
+            row.addView(body, new LinearLayout.LayoutParams(0, WC, 1f));
+
+            LinearLayout head = new LinearLayout(this);
+            head.setOrientation(LinearLayout.HORIZONTAL);
+            head.setGravity(Gravity.CENTER_VERTICAL);
+            TextView t = new TextView(this);
+            t.setText(c.title);
+            t.setTextSize(13);
+            t.setTypeface(null, Typeface.BOLD);
+            t.setTextColor(DARK);
+            head.addView(t, new LinearLayout.LayoutParams(0, WC, 1f));
+            TextView v = new TextView(this);
+            v.setText(verdict);
+            v.setTextSize(11);
+            v.setTextColor(color);
+            head.addView(v, lp(WC, WC));
+            body.addView(head, lp(MP, WC));
+
+            TextView req = new TextView(this);
+            req.setText("要求：" + c.requirement);
+            req.setTextSize(11);
+            req.setTextColor(GRAY);
+            req.setPadding(0, dp(2), 0, 0);
+            body.addView(req, lp(MP, WC));
+
+            TextView act = new TextView(this);
+            act.setText("当前：" + c.actual);
+            act.setTextSize(11);
+            act.setTextColor(Color.parseColor("#374151"));
+            act.setPadding(0, dp(1), 0, 0);
+            body.addView(act, lp(MP, WC));
+
+            checkList.addView(row, lp(MP, WC));
+
+            if (i < checks.size() - 1) {
+                View sep = new View(this);
+                sep.setBackgroundColor(Color.parseColor("#F0F1F3"));
+                LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(MP, 1);
+                slp.topMargin = dp(8);
+                slp.leftMargin = dp(26);
+                checkList.addView(sep, slp);
+            }
+        }
     }
 
     private void refreshDone() {
