@@ -2,10 +2,11 @@ package com.fnpocket.installer;
 
 import android.content.Context;
 
-import java.io.BufferedReader;
 import java.io.File;
-import java.io.FileReader;
+import java.io.FileOutputStream;
 import java.io.FileWriter;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.net.HttpURLConnection;
 import java.net.URL;
 import java.util.ArrayList;
@@ -78,9 +79,10 @@ final class LocalBuilder {
         }
 
         progress.onStep(4, "适配 Android 并生成用户态容器");
-        applyAdminAccount(ctx, rootfs);
-        FnLog.i(ctx, "适配端口 5666 / 15667 与访问码应答");
+        FnLog.i(ctx, "部署兼容层 / 服务守护 / 网络与显示适配");
         ProotRuntime.ensure(ctx);
+        deployRuntime(ctx, rootfs);
+        FnLog.i(ctx, "适配端口 5666 / 15667 与访问码应答");
         writeStartScript(ctx, m, fnosDir, rootfs);
 
         progress.onStep(5, "启动 fnOS 后台");
@@ -102,37 +104,47 @@ final class LocalBuilder {
     }
 
     /**
-     * fnOS 的账户就是 Linux 用户：/etc/passwd 里 uid 1000 的那一行即首位超级管理员。
-     * 装前设定的用户名密码在这里建好，进后台直接用同一套账密登录。
+     * PRoot 下 glibc 程序的 statx/access 会被误判 ENOENT（postgres 因此起不来），
+     * 网关、数据库、网络服务、系统 D-Bus 这些小部件随 APK 一起下发到 rootfs：
+     * libfnpocket-compat.so 兼容层、fnpocket-init.sh 服务守护、fake_nm.py 假 NetworkManager、
+     * pydbus（假 NM 用的 python3-dbus）。
      */
-    private static void applyAdminAccount(Context ctx, File rootfs) {
-        String user = Prefs.user(ctx);
-        String pass = Prefs.pass(ctx);
-        if (!user.matches("[a-z_][a-z0-9_-]{0,31}")) {
-            FnLog.w(ctx, "用户名不合规，跳过创建系统账户：" + user);
-            return;
+    private static void deployRuntime(Context ctx, File rootfs) throws Exception {
+        File lib = new File(rootfs, "usr/lib");
+        if (!lib.isDirectory() && !lib.mkdirs()) throw new Exception("rootfs 缺少 usr/lib");
+        copyAsset(ctx, "fnpocket/libfnpocket-compat.so", new File(lib, "libfnpocket-compat.so"));
+
+        File sbin = new File(rootfs, "usr/local/sbin");
+        if (!sbin.isDirectory()) sbin.mkdirs();
+        copyAsset(ctx, "fnpocket/fake_nm.py", new File(sbin, "fake_nm.py"));
+        File init = new File(sbin, "fnpocket-init.sh");
+        copyAsset(ctx, "fnpocket/fnpocket-init.sh", init);
+        init.setExecutable(true, false);
+
+        File tmpTar = new File(rootfs, "tmp/fnpocket-pydbus.tar");
+        copyAsset(ctx, "fnpocket/pydbus.tar", tmpTar);
+        String r = rootfs.getAbsolutePath();
+        Shell.Result res = Shell.sh("tar -xf '" + tmpTar.getAbsolutePath() + "' -C '" + r + "' 2>&1");
+        tmpTar.delete();
+        if (!res.ok()) throw new Exception("部署 python3-dbus 失败：" + res.output);
+
+        File runPg = new File(rootfs, "run/postgresql");
+        if (!runPg.isDirectory()) runPg.mkdirs();
+        // postgres 以 105:116 运行，需要独占 SSL 私钥；真机上无法改属主，交给 PRoot 假身份映射
+        Shell.sh("chmod 600 '" + r + "/etc/ssl/private/ssl-cert-snakeoil.key' 2>/dev/null; "
+                + "chown -R 105:116 '" + r + "/var/lib/postgresql' '" + runPg.getAbsolutePath() + "' 2>/dev/null; "
+                + "chown 105:116 '" + r + "/etc/ssl/private/ssl-cert-snakeoil.key' 2>/dev/null; true");
+    }
+
+    private static void copyAsset(Context ctx, String name, File out) throws Exception {
+        if (out.getParentFile() != null) out.getParentFile().mkdirs();
+        try (InputStream in = ctx.getAssets().open(name);
+             OutputStream os = new FileOutputStream(out, false)) {
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) os.write(buf, 0, n);
         }
-        File proot = new File(ctx.getFilesDir(), "runtime/bin/proot");
-        if (!proot.isFile()) return;
-        try {
-            // 口令通过临时文件喂给 chpasswd，避免命令拼接
-            File pw = new File(rootfs, "tmp/fnpocket-pw.txt");
-            if (pw.getParentFile() != null) pw.getParentFile().mkdirs();
-            writeText(pw, user + ":" + pass + "\n");
-            String bin = proot.getParentFile().getAbsolutePath();
-            String r = rootfs.getAbsolutePath();
-            String cmd = "export LD_LIBRARY_PATH=" + bin
-                    + "; export PROOT_LOADER=" + bin + "/loader"
-                    + "; export PROOT_LOADER_32=" + bin + "/loader32"
-                    + "; export PROOT_NO_SECCOMP=1"
-                    + "; if ! grep -q '^" + user + ":' " + r + "/etc/passwd; then "
-                    + bin + "/proot -0 -r " + r + " /usr/sbin/useradd -u 1000 -g 1000 -m -s /bin/bash -c 'fnOS admin' " + user + "; fi"
-                    + "; " + bin + "/proot -0 -r " + r + " /bin/sh -c 'chpasswd < /tmp/fnpocket-pw.txt; rm -f /tmp/fnpocket-pw.txt'";
-            Shell.Result res = Shell.sh(cmd + " 2>&1");
-            FnLog.i(ctx, "创建 fnOS 管理员 " + user + "：" + (res.ok() ? "成功" : "失败 " + res.output));
-        } catch (Exception e) {
-            FnLog.w(ctx, "创建 fnOS 管理员失败：" + e.getMessage());
-        }
+        out.setReadable(true, false);
     }
 
     /**
@@ -203,20 +215,18 @@ final class LocalBuilder {
                 + "export PROOT_LOADER_32=\"$BIN/loader32\"\n"
                 + "export PROOT_TMP_DIR=\"$APP/fnos/tmp\"\n"
                 + "export PROOT_NO_SECCOMP=1\n"
-                + "mkdir -p \"$APP/fnos/tmp\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
+                + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
+                // 1) PostgreSQL：以 postgres(105:116) 身份单独起；兼容层负责 /proc/self/exe 与 statx/access
+                + "nohup \"$BIN/proot\" -i 105:116 -r \"$ROOTFS\" -b /proc:/proc -b /sys:/sys -b /dev:/dev -w / "
+                + "/usr/bin/env LD_PRELOAD=/usr/lib/libfnpocket-compat.so "
+                + "FNPOCKET_SELF_EXE=/usr/lib/postgresql/15/bin/postgres "
+                + "/usr/lib/postgresql/15/bin/postgres -D /var/lib/postgresql/15/main "
+                + "-c config_file=/etc/postgresql/15/main/postgresql.conf "
+                + ">$APP/fnos/logs/postgres.log 2>&1 &\n"
+                // 2) 主服务栈：root 身份跑 fnpocket-init.sh，按依赖拉起全部 fnOS 服务并保活
                 + "nohup \"$BIN/proot\" -0 -r \"$ROOTFS\" "
                 + "-b /proc:/proc -b /sys:/sys -b /dev:/dev -b /sdcard:/sdcard -b /storage:/storage "
-                + "-w / /bin/sh -c '"
-                + "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
-                + "export HOME=/root; export TMPDIR=/tmp; "
-                + "/usr/trim/bin/triminit >/dev/null 2>&1 & "
-                + "python3 /usr/trim/bin/fnpocket-access-code.py >/dev/null 2>&1 & "
-                + "sleep 1; "
-                + "/usr/trim/bin/trim >/dev/null 2>&1 & "
-                + "/usr/trim/bin/system_startup.sh >/dev/null 2>&1 & "
-                + "sleep 2; "
-                + "/usr/trim/nginx/sbin/nginx -c /usr/trim/nginx/conf/nginx.conf >/dev/null 2>&1 &' "
-                + ">$APP/fnos/console.log 2>&1 &\n"
+                + "-w / /bin/bash /usr/local/sbin/fnpocket-init.sh >$APP/fnos/logs/init.log 2>&1 &\n"
                 + "echo 'fnOS 用户态容器启动中'\n";
         File f = new File(fnosDir, "start-fnos.sh");
         try (FileWriter fw = new FileWriter(f, false)) {

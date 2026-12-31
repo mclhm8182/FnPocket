@@ -39,7 +39,7 @@ public class WebUiActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " FnPocket/0.2.0");
+        s.setUserAgentString(s.getUserAgentString() + " FnPocket/" + BuildConfig.VERSION_NAME);
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -50,10 +50,19 @@ public class WebUiActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
-                // 安装前设定的账户密码，在登录/初始化页面自动填好，省去手输
-                fillAccount(v);
-                v.postDelayed(() -> fillAccount(v), 1200);
-                v.postDelayed(() -> fillAccount(v), 3000);
+                // 首次进入是 /system 初始化向导（填设备名/管理员/密码），之后是 /login，
+                // 都用安装前设定的账户密码自动填好并往下走，省去手输
+                if (url != null && url.contains("/system")) {
+                    fillWizard(v);
+                } else {
+                    fillAccount(v);
+                }
+                v.postDelayed(() -> {
+                    if (url != null && url.contains("/system")) fillWizard(v); else fillAccount(v);
+                }, 1500);
+                v.postDelayed(() -> {
+                    if (url != null && url.contains("/system")) fillWizard(v); else fillAccount(v);
+                }, 4000);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -116,6 +125,39 @@ public class WebUiActivity extends Activity {
                 + "var pwd=vis.filter(function(i){return i.type==='password';});"
                 + "if(txt.length&&!txt[0].value)f(txt[0],u);"
                 + "pwd.forEach(function(i){if(!i.value)f(i,p);});})();";
+        try {
+            v.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /**
+     * 首次进入的 /system 初始化向导：第一栏设备名称、第二栏管理员用户名、两个密码框，
+     * 勾选协议后自动点“开始 NAS 之旅”/“进入 fnOS”，让用户装完就直接落到登录页。
+     */
+    private void fillWizard(WebView v) {
+        String user = Prefs.user(this);
+        String pass = Prefs.pass(this);
+        String dev = Prefs.deviceName(this);
+        String js = "(function(){var u=" + org.json.JSONObject.quote(user)
+                + ",p=" + org.json.JSONObject.quote(pass) + ",d=" + org.json.JSONObject.quote(dev) + ";"
+                + "function f(el,val){try{var k=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,'value');"
+                + "if(k&&k.set)k.set.call(el,val);else el.value=val;"
+                + "el.dispatchEvent(new Event('input',{bubbles:true}));"
+                + "el.dispatchEvent(new Event('change',{bubbles:true}));}catch(e){}}"
+                + "function clickNext(){var bs=[].slice.call(document.querySelectorAll('button'));"
+                + "var b=bs.filter(function(x){return x.offsetParent!==null&&!x.disabled&&/(开始|进入|完成|下一步)/.test((x.innerText||'').trim());})[0];"
+                + "if(!b)return;var now=Date.now();if(now-(window.__fnClickAt||0)<6000)return;window.__fnClickAt=now;b.click();}"
+                + "var vs=[].slice.call(document.querySelectorAll('input')).filter(function(i){return i.offsetParent!==null&&['checkbox','radio','hidden','submit','button'].indexOf(i.type)<0;});"
+                + "var txt=vs.filter(function(i){return i.type==='text'||i.type==='email'||i.type==='tel'||!i.type;});"
+                + "var pwd=vs.filter(function(i){return i.type==='password';});"
+                + "if(txt.length===0){if(/(开始|进入)/.test(document.body.innerText||''))clickNext();return;}"
+                + "if(txt[0]&&!txt[0].value)f(txt[0],d);"
+                + "if(txt[1]&&!txt[1].value)f(txt[1],u);"
+                + "pwd.forEach(function(i){if(!i.value)f(i,p);});"
+                + "[].slice.call(document.querySelectorAll('input[type=checkbox]')).forEach(function(c){if(!c.checked)c.click();});"
+                + "if(txt.length>1&&txt[0].value&&txt[1].value&&pwd.length&&pwd.every(function(i){return !!i.value;})){setTimeout(clickNext,900);}"
+                + "})();";
         try {
             v.evaluateJavascript(js, null);
         } catch (Exception ignored) {

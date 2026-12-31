@@ -6,8 +6,8 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 打开之后是什么体验
 
-1. 安装 `FnPocket-v0.2.0.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储），折叠成一行结果，点开看明细。
-2. 在「飞牛账户」填用户名（默认 `admin`）和密码，密码默认已随机生成 12 位；进入后台时自动填入登录框。
+1. 安装 `FnPocket-v0.3.0.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储），折叠成一行结果，点开看明细。
+2. 在「飞牛账户」填用户名（默认 `admin`）和密码，密码默认已随机生成 12 位；首次进入会先过 fnOS 初始化向导（设备名、管理员、密码、协议），这些都由 App 按预设自动填好并提交，之后落到登录页自动填入。
 3. 在「运行权限」把三项点成绿色：通知权限、后台保活（前台服务 + 唤醒锁）、电池优化不限制，锁屏后容器不掉线。
 4. 点「一键安装 fnOS」：检查镜像 → 下载 → 校验 → 解包 → 适配 Android → 拉起 PRoot 容器，完成后自动打开内嵌 WebView 进入后台；也可「导入本地系统包」。同一局域网的其他设备访问 `http://<手机IP>:5666`。
 5. 底部「查看日志」随时看运行记录，出错时「导出并分享」一键把 App 日志和容器输出发给开发者。
@@ -34,33 +34,44 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 需要如实说明的边界：PRoot 运行在 App 的 UID 与沙盒内，无法执行真实内核级挂载、磁盘管理、Docker 和硬件直通；手机没有网口、USB 多为 2.0，外挂硬盘、4K 转码和通话短信也受硬件与内核限制。
 
-## 实测记录（2026-12-31，v0.2.0）
+## 实测记录（2026-12-31，v0.3.0）
 
-沙箱没有 KVM 和 GPU，用 Android 9（API 28）x86_64 虚拟机（1080×2160、4 GB 内存、12 GB 数据区，分辨率与密度对齐红米 Note 5）装了 v0.2.0：
+沙箱没有 GPU，用宿主 x86_64 + qemu-aarch64 拉起官方 fnOS 1.2.1011 arm64 rootfs，验证 v0.3.0 的整套启动链与可用性（安装前配置、权限、日志几屏见 v0.2.0 记录）：
 
 | 节点 | 截图 | 结果 |
 |---|---|---|
-| 安装前配置 | [10-main-account.png](docs/screenshots/10-main-account.png) | 自动随机生成 12 位密码，自检折叠为一行，整页一屏放下 |
-| 权限与保活 | [11-permissions-keepalive.png](docs/screenshots/11-permissions-keepalive.png) | 点「开启」后 `FnService` 以 `isForeground=true` 常驻，状态栏出现通知图标，状态变「已开启」 |
-| 一键安装 | [12-install-progress.png](docs/screenshots/12-install-progress.png) | 官方源区间下载，25 秒到 20%（399 / 1949 MiB），按钮置灰防重复点 |
-| 运行日志 | [13-log.png](docs/screenshots/13-log.png) | 时间戳 + 级别 + 内容，刷新 / 导出并分享 / 清空 |
-| 导出分享 | [14-log-share.png](docs/screenshots/14-log-share.png) | 唤起系统分享面板，同时落盘 `Android/data/com.fnpocket.installer/files/Download/logs/fnpocket-log-*.txt` |
-| 登录页自动填充 | [15-login-autofill.png](docs/screenshots/15-login-autofill.png) | 在宿主 proot + qemu-aarch64 拉起的真实 fnOS 登录页上验证填充脚本：空框自动填好，用户改过的内容不会被覆盖 |
-| 局域网访问 | 文本实测 | 宿主 `http://<LAN IP>:5666/` 与伪造 Host 头均返回 200，`nginx` 监听 `0.0.0.0:5666`，无 Host 白名单 |
-| 管理员账户 | 文本实测 | 用官方 rootfs 验证 `useradd -u 1000 -g 1000` + `chpasswd` 可在 PRoot 内建好 fnOS 管理员（uid 1000 即首位超级管理员），哈希为 yescrypt |
+| 登录页 | [20-fnos-login.png](docs/screenshots/20-fnos-login.png) | 初始化向导完成后跳 `/login`，页头已显示设备名 `FnPocket` |
+| 登录进桌面 | [21-fnos-desktop.png](docs/screenshots/21-fnos-desktop.png) | `admin` + 装前设定密码登录成功，图标、资源栏、欢迎弹窗正常 |
+| 设备信息 | [22-fnos-device.png](docs/screenshots/22-fnos-device.png) | 设备名 `FnPocket`、fnOS `1.2.1011`、CPU 5 核、内存 9 GB、系统盘 118.52 GB、网口 IPv4/MAC 正常 |
+| 网络设置 | [23-fnos-network.png](docs/screenshots/23-fnos-network.png) | 网口1 `eth0` 已连接，DHCP、IPv4 地址/掩码/网关/DNS、MAC、1 Gb/s 半双工 MTU 1500 全部读出 |
+| 硬件和电源 | [24-fnos-hardware.png](docs/screenshots/24-fnos-hardware.png) | 硬件加速页正常打开；沙箱无 GPU，视频硬解与 AI 推理加速为关闭状态（如实反映无受支持显卡） |
+| 资源管理 | [25-fnos-monitor.png](docs/screenshots/25-fnos-monitor.png) | 运行状态页实时显示 CPU、内存 5.57 GB / 65%、网络收发、硬盘读写与硬盘列表 |
+| 局域网访问 | [26-fnos-lan-desktop.png](docs/screenshots/26-fnos-lan-desktop.png) | 用手机网卡 IP `http://<LAN IP>:5666`（而非 127.0.0.1）打开并登录成功，同网段其他设备同样可行 |
+| 管理员账户 | 文本实测 | 初始化向导创建首位超级管理员：`/etc/passwd` 中 `admin:x:1000:1001::/home/admin:/bin/bash`（uid 1000），登录用它和装前密码 |
 
-**必须如实说明的两点**：
+### 登录打通做了什么（v0.3.0 新增）
 
-- 目前「安装完成」只到 **nginx 返回 fnOS 登录页** 这一步。fnOS 的登录与业务接口依赖 `postgresql` + `accountsrv` + `security_service` 等后端，这套服务由 systemd 拉起，而 PRoot 里没有 systemd；实测 `postgres` 在 PRoot 下会因为解析自身可执行路径失败而退出（`could not locate my own executable path`）。所以**登录进桌面这一关还没打通**，局域网其他设备能打开登录页，但同样进不去。下一步需要把这几个后端服务在启动脚本里单独拉起并适配。
-- 模拟器是 x86_64，内置 PRoot 是 arm64 二进制，安装后的启动链只能在 arm64 真机（如红米 Note 5）上验证；安卓 8/9 原厂 WebView 常低于 Chromium 80，打开后台前先更新「Android System WebView」。
+- **PRoot 兼容层** `libfnpocket-compat.so`：PRoot 下 glibc 的 `statx`/`access` 会被误判 ENOENT（`postgres` 因此报 `could not locate my own executable path` 退出），兼容层接管 `readlink(/proc/self/exe)`、`access/faccessat`、`statx`，并用 `FNPOCKET_SELF_EXE` 告知 postgres 自身路径。
+- **数据库独立拉起**：`proot -i 105:116` 以 `postgres` 身份单起 PostgreSQL 15，等 socket 就绪后再起主服务栈。
+- **无 systemd 服务守护** `fnpocket-init.sh`：按依赖顺序拉起 `triminit / trim / rpc_broker` → 系统服务（`sysinfo_service`、`network_service`、`filestor_service` 等）→ 账号与安全（`accountsrv`、`security_service`、`trim_sac`、`uploadsrv` 等）→ `trim_connect` → 访问码应答 → `nginx`，每个都带 3 秒重启守护。
+- **系统 D-Bus + hostnamed / timedated**：初始化向导写设备名（`appcgi.sysinfo.initHostName`）和系统时间设置都依赖这两个小服务。
+- **假 NetworkManager** `fake_nm.py`：PRoot 下真实 NM 的 netlink 走不通（`g_assert(!nle)`），改为内置 python3-dbus 的 D-Bus 服务，按 `/sys/class/net` 与 ioctl 现读网卡、IP、掩码、网关、DNS、MAC，`network_service` 通过 libnm 正常读到网络配置。
+- **首次向导自动化**：`WebUiActivity` 识别 `/system` 页面，按「设备名称 → 管理员 → 密码 → 勾协议 → 开始 NAS 之旅 → 进入 fnOS」自动填好并提交。
+
+**仍然如实说明的边界**：
+
+- 上面的实测跑在宿主 x86_64 + qemu-aarch64，沙箱内没有 Android 与 arm64 内核；APK 在 arm64 真机（红米 Note 5）上的完整安装链仍需真机复测，`proot -i`、systemd 小服务在 Termux PRoot 下的表现以真机为准。
+- PRoot 里建不了存储空间（需要真实磁盘与 mount），文件管理会提示「请先创建存储空间」；设备管理、设置、资源监控、日志这些不依赖存储池的功能已可用。手机本身也没有可格式化的空闲磁盘。
+- 模拟器为 x86_64 时内置 PRoot 是 arm64，安装后的启动链要在 arm64 真机上验证；安卓 8/9 原厂 WebView 常低于 Chromium 80，打开后台前先更新「Android System WebView」。
+- 少数非关键接口（`mountmgr.task.list`、`liveupdate.check` 检查更新）在无磁盘/离线环境下会返回错误，不影响桌面与设置使用。
 
 ## 目录结构
 
 ```text
 FnPocket/
 ├── app/                  # 安卓端向导式一键安装器（Gradle，无第三方依赖）
-│   └── src/main/assets/  # manifest.json（官方源区间）与 devices.json
-├── releases/             # 签名 APK：FnPocket-v0.2.0.apk
+│   └── src/main/assets/  # manifest.json、devices.json、fnpocket/（兼容层、服务守护、假 NM）
+├── releases/             # 签名 APK：FnPocket-v0.3.0.apk
 ├── scripts/              # 可选高级路径：原生分区刷入与设备检测
 ├── devices/              # 机型配置（whyred / alioth）
 ├── docs/                 # App 说明、适配指南、路线图、图标候选

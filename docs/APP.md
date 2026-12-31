@@ -1,6 +1,6 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.2.0.apk`（约 227 KB）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.3.0.apk`（约 468 KB，含兼容层、服务守护与假 NetworkManager 所需的小文件）。
 
 ## 使用流程
 
@@ -18,7 +18,19 @@
 
 ## 启动机制
 
-`assets/proot/` 内置从 Termux 官方源提取的 `proot 5.1.107.107`（arm64）及其依赖，首次启动时释放到应用私有目录。启动脚本设置 `LD_LIBRARY_PATH`、`PROOT_LOADER` 等环境变量后，以 `proot -0 -r <rootfs>` 绑定 `/proc`、`/sys`、`/dev`、`/sdcard`、`/storage`，依次拉起 `/usr/trim/bin/triminit`、`/usr/trim/bin/trim`、`/usr/trim/bin/system_startup.sh` 与 `/usr/trim/nginx/sbin/nginx`。
+`assets/proot/` 内置从 Termux 官方源提取的 `proot 5.1.107.107`（arm64）及其依赖，首次启动时释放到应用私有目录。启动脚本设置 `LD_LIBRARY_PATH`、`PROOT_LOADER` 等环境变量后：
+
+1. 先以 `proot -i 105:116 -r <rootfs>` 独立拉起 PostgreSQL 15（`postgres` 身份），带 `LD_PRELOAD=/usr/lib/libfnpocket-compat.so` 与 `FNPOCKET_SELF_EXE=/usr/lib/postgresql/15/bin/postgres`；脚本等 `/var/run/postgresql/.s.PGSQL.5432` 就绪后再起主栈。
+2. 再以 `proot -0 -r <rootfs>` 绑定 `/proc`、`/sys`、`/dev`、`/sdcard`、`/storage` 运行 `/usr/local/sbin/fnpocket-init.sh`，由它按依赖顺序守护拉起整套 fnOS 服务（`triminit`、`trim`、`rpc_broker`、`sysinfo_service`、`network_service`、`accountsrv`、`security_service`、`trim_sac`、`uploadsrv`、`trim_connect`、`nginx` 等），同时起 `dbus-daemon --system`、`systemd-hostnamed`、`systemd-timedated` 与假 NetworkManager `fake_nm.py`。
+
+随 APK 下发的小部件都在 `assets/fnpocket/`：
+
+| 文件 | 作用 |
+|---|---|
+| `libfnpocket-compat.so` | 接管 `readlink(/proc/self/exe)`、`access/faccessat`、`statx`，修复 PRoot 下 glibc 程序误判 ENOENT（`postgres` 起不来的根因） |
+| `fnpocket-init.sh` | 无 systemd 的服务守护脚本，3 秒重启保活，日志写 rootfs `/var/log/fnpocket/` |
+| `fake_nm.py` | D-Bus 假 NetworkManager：按 `/sys/class/net` + ioctl 现读网卡/IP/掩码/网关/DNS/MAC，供 `network_service` 通过 libnm 读取 |
+| `pydbus.tar` | python3-dbus（arm64 / CPython 3.11），解到 rootfs `/usr/lib/python3/dist-packages/` |
 
 端口与鉴权在真机上踩到过两个坑，对应两处适配：
 
@@ -26,6 +38,12 @@
 - **访问码**：WebUI 首页挂了 `auth_request /_access_code_check`，nginx 会去连 `unix:/run/os-access-code.sock`（由 `security_service` 提供），没有这个 socket 时首页固定返回 500。手机本机只跑 WebUI 时没有该服务，`writeAccessCodeRelay()` 在 rootfs 内落一个十来行的 Python 脚本，随容器启动监听该 socket 并对校验请求直接回 200。
 
 全程以 App 自身 UID 运行，不需要 Root、Shizuku 或解锁 Bootloader。
+
+## v0.3.0 新增
+
+- **打通登录进桌面**：PRoot 兼容层 + 独立 PostgreSQL + 服务守护 + 系统 D-Bus（hostnamed/timedated）+ 假 NetworkManager，首页 200、`admin` + 装前密码可登录进 fnOS 桌面，系统设置里的设备信息、网络设置、硬件和电源、资源管理都能正常打开（截图见 README）。
+- **首次初始化向导自动化**：全新 rootfs 首次访问是 `/system` 向导而非 `/login`。`WebUiActivity.fillWizard()` 识别 `/system` 页面，按「设备名称 → 管理员 → 密码 → 勾协议」填好后自动点「开始 NAS 之旅」「进入 fnOS」，管理员账户改由向导创建（不再预先 `useradd`，否则向导报用户名已存在）。
+- **移除预建用户**：`applyAdminAccount()` 删除，`LocalBuilder.deployRuntime()` 改为部署上述四个小部件，并修正 postgres 数据目录与 SSL 私钥权限（`chmod 600`）。
 
 ## v0.2.0 新增
 
@@ -36,7 +54,8 @@
 
 ## 已知限制
 
-- **后端服务未拉起**：目前启动脚本只拉起 `triminit`、`trim`、`system_startup.sh` 与 `nginx`，没有 systemd，`postgresql` 在 PRoot 中无法启动（自身可执行路径解析失败），因此 `accountsrv` 无法就绪，WebUI 停在登录页、登录会失败。这是当前最大的缺口。
+- **存储空间建不了**：PRoot 内没有真实磁盘与 mount 权限，文件管理会提示「请先创建存储空间」；设备管理、设置、资源监控、日志等不依赖存储池的功能可用。
+- **真机待复测**：v0.3.0 的整套启动链在宿主 x86_64 + qemu-aarch64 上实测通过，尚未在 arm64 真机（红米 Note 5）跑完完整安装流程；`proot -i`、hostnamed/timedated 在 Termux PRoot 下的表现需以真机日志为准。
 - **WebView 版本**：fnOS 1.2 前端使用了可选链等语法，Android System WebView 低于 Chromium 80 会直接报 `SyntaxError` 卡在加载图。`WebUiActivity` 启动时会读 UA 里的 `Chrome/<版本>`，过低就弹窗提示升级或改用系统浏览器打开。
 - **架构**：内置的 PRoot、loader、libtalloc 均为 arm64，x86_64 设备只能体验界面，走不到启动那一步（自检里会标成警告）。
 - **依赖内核的能力不可用**：PRoot 跑在 App 沙盒里，Docker、磁盘管理、硬件转码、SMB 挂载之类需要真实内核或特权的东西拿不到。

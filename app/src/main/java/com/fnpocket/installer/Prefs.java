@@ -11,6 +11,7 @@ final class Prefs {
     private static final String KEY_USER = "fn_user";
     private static final String KEY_PASS = "fn_pass";
     private static final String KEY_GUIDE = "guide_done";
+    private static final String KEY_DEVICE = "fn_device_name";
     private static final String CHARS = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private Prefs() {
@@ -32,6 +33,12 @@ final class Prefs {
             sp(ctx).edit().putString(KEY_PASS, p).apply();
         }
         return p;
+    }
+
+    /** 初始化向导里显示的设备名称，默认 FnPocket */
+    static String deviceName(Context ctx) {
+        String d = sp(ctx).getString(KEY_DEVICE, "");
+        return d.isEmpty() ? "FnPocket" : d;
     }
 
     static void save(Context ctx, String user, String pass) {
