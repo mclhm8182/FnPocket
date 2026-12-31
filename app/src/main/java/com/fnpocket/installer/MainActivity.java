@@ -30,6 +30,9 @@ public class MainActivity extends Activity {
             "检查系统镜像", "下载 fnOS", "校验完整性", "解包部署", "适配 Android", "启动后台"
     };
 
+    private static final int MP = LinearLayout.LayoutParams.MATCH_PARENT;
+    private static final int WC = LinearLayout.LayoutParams.WRAP_CONTENT;
+
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private TextView subtitleView;
@@ -76,20 +79,20 @@ public class MainActivity extends Activity {
         statusView.setTextColor(Color.parseColor("#1D4ED8"));
         statusView.setPadding(dp(14), dp(12), dp(14), dp(12));
         statusView.setBackgroundColor(Color.parseColor("#E8F0FE"));
-        root.addView(statusView, lp(0, 0));
+        root.addView(statusView, lp(MP, WC));
 
         stepView = new TextView(this);
         stepView.setTextSize(13);
         stepView.setTextColor(Color.parseColor("#374151"));
         stepView.setPadding(dp(4), dp(12), dp(4), dp(4));
-        root.addView(stepView, lp(0, 0));
+        root.addView(stepView, lp(MP, WC));
 
         checkView = new TextView(this);
         checkView.setTextSize(13);
         checkView.setTextColor(Color.parseColor("#1F2937"));
         checkView.setPadding(dp(12), dp(10), dp(12), dp(10));
         checkView.setBackgroundColor(Color.WHITE);
-        root.addView(checkView, lp(0, 0));
+        root.addView(checkView, lp(MP, WC));
 
         btnMain = new Button(this);
         btnMain.setText("一键安装 fnOS");
@@ -97,19 +100,19 @@ public class MainActivity extends Activity {
         btnMain.setBackgroundColor(Color.parseColor("#1D4ED8"));
         btnMain.setTextColor(Color.WHITE);
         btnMain.setEnabled(false);
-        root.addView(btnMain, lp(0, 0, 0));
+        root.addView(btnMain, lp(MP, WC, 0));
 
         btnLocal = new Button(this);
         btnLocal.setText("导入本地系统包");
         btnLocal.setTextSize(14);
         btnLocal.setEnabled(false);
-        root.addView(btnLocal, lp(0, 0, 0));
+        root.addView(btnLocal, lp(MP, WC, 0));
 
         btnOpen = new Button(this);
         btnOpen.setText("打开飞牛后台");
         btnOpen.setTextSize(15);
         btnOpen.setEnabled(false);
-        root.addView(btnOpen, lp(0, 0, 0));
+        root.addView(btnOpen, lp(MP, WC, 0));
 
         TextView note = new TextView(this);
         note.setText("免刷机 · 免 Root · PRoot 用户态运行 · 系统从飞牛官方源自动获取");
@@ -117,7 +120,7 @@ public class MainActivity extends Activity {
         note.setTextColor(Color.parseColor("#6B7280"));
         note.setGravity(Gravity.CENTER);
         note.setPadding(0, dp(8), 0, dp(8));
-        root.addView(note, lp(0, 0, 0));
+        root.addView(note, lp(MP, WC, 0));
 
         ScrollView scroll = new ScrollView(this);
         logView = new TextView(this);
@@ -127,7 +130,7 @@ public class MainActivity extends Activity {
         logView.setTextIsSelectable(true);
         logView.setPadding(dp(12), dp(10), dp(12), dp(10));
         scroll.addView(logView);
-        root.addView(scroll, lp(0, 0, 1));
+        root.addView(scroll, lp(MP, 0, 1));
 
         setContentView(root);
 
@@ -321,12 +324,19 @@ public class MainActivity extends Activity {
     }
 
     private void openWebUi() {
-        int port = manifest == null ? 8000 : manifest.webuiPort;
+        int port = manifest == null ? 5666 : manifest.webuiPort;
         String ip = device == null ? "<手机IP>" : device.localIp;
+        String url = "http://" + ip + ":" + port;
         try {
-            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("http://" + ip + ":" + port)));
+            Intent intent = new Intent(this, WebUiActivity.class);
+            intent.putExtra(WebUiActivity.EXTRA_URL, url);
+            startActivity(intent);
         } catch (Exception e) {
-            Toast.makeText(this, "请手动打开 http://" + ip + ":" + port, Toast.LENGTH_LONG).show();
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(url)));
+            } catch (Exception ignored) {
+                Toast.makeText(this, "请手动打开 " + url, Toast.LENGTH_LONG).show();
+            }
         }
     }
 

@@ -6,9 +6,9 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 打开之后是什么体验
 
-1. 安装 `FnPocket-v0.1.1.apk`，打开即可，自动做设备自检（架构、Android 版本、内核、内存、可用存储）。
+1. 安装 `FnPocket-v0.1.5.apk`，打开即可，自动做设备自检（架构、Android 版本、内核、内存、可用存储）。
 2. 点「一键安装 fnOS」，进度条依次走完：检查镜像 → 下载 → 校验 → 解包部署 → 适配 Android → 启动后台；也可点「导入本地系统包」直接选已下载的官方 `TRIMFS.TGZ` 完成校验与部署。
-3. 完成后点「打开飞牛后台」，浏览器进入 `http://<手机IP>:8000`。
+3. 完成后点「打开飞牛后台」，App 内嵌全屏 WebView 直接进入 `http://127.0.0.1:5666`，同一局域网的其他设备也可以访问 `http://<手机IP>:5666`。
 
 ## 为什么 APK 可以这么小
 
@@ -28,7 +28,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 最低门槛：**arm64-v8a、Android 8.0、内存 ≥ 3 GiB、可用存储 ≥ 6 GiB**。首个验证目标是红米 Note 5（`whyred`，骁龙 636，aarch64 + 主线内核 7.2），目标是按"通用 rootfs + 分层适配"逐步覆盖大部分 arm64 安卓机。
 
-**免 Root 的实现**：APK 内置 [PRoot](https://proot-me.github.io/) 用户态运行时（约 390 KB），用 `ptrace` 在普通 App 进程里模拟 `chroot`、`mount --bind` 与 UID 0，同时生成只监听 8000 的 nginx 配置避开 80/443 特权端口。这与 iDroid 用 `seccomp` 在用户态扮演 XNU、Droidmony 用运行时接管 Linux 系统调用属于同一类机制：不碰系统分区、不解锁 BL、不需要 Root 或 Shizuku，卸载 App 即清理。
+**免 Root 的实现**：APK 内置 [PRoot](https://proot-me.github.io/) 用户态运行时（约 390 KB），用 `ptrace` 在普通 App 进程里模拟 `chroot`、`mount --bind` 与 UID 0，同时改写 fnOS 网关配置（`network_gateway_setting.conf`）把 HTTP 留在高位端口 5666、HTTPS 挪到 15667，避开 App 无权绑定的 80/443 与 443。这与 iDroid 用 `seccomp` 在用户态扮演 XNU、Droidmony 用运行时接管 Linux 系统调用属于同一类机制：不碰系统分区、不解锁 BL、不需要 Root 或 Shizuku，卸载 App 即清理。
 
 需要如实说明的边界：PRoot 运行在 App 的 UID 与沙盒内，无法执行真实内核级挂载、磁盘管理、Docker 和硬件直通；手机没有网口、USB 多为 2.0，外挂硬盘、4K 转码和通话短信也受硬件与内核限制。
 
@@ -38,7 +38,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 FnPocket/
 ├── app/                  # 安卓端向导式一键安装器（Gradle，无第三方依赖）
 │   └── src/main/assets/  # manifest.json（官方源区间）与 devices.json
-├── releases/             # 签名 APK：FnPocket-v0.1.1.apk
+├── releases/             # 签名 APK：FnPocket-v0.1.5.apk
 ├── scripts/              # 可选高级路径：原生分区刷入与设备检测
 ├── devices/              # 机型配置（whyred / alioth）
 ├── docs/                 # App 说明、适配指南、路线图、图标候选

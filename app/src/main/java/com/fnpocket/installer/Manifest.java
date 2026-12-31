@@ -33,7 +33,7 @@ final class Manifest {
     String sourcePage = "";
     String sourceName = "";
     String remoteManifest = "";
-    int webuiPort = 8000;
+    int webuiPort = 5666;
     String defaultUser = "admin";
     final List<Component> components = new ArrayList<>();
 
@@ -71,7 +71,7 @@ final class Manifest {
         m.sourcePage = o.optString("source_page", "");
         m.sourceName = o.optString("source_name", "");
         m.remoteManifest = o.optString("remote_manifest", "");
-        m.webuiPort = o.optInt("webui_port", 8000);
+        m.webuiPort = o.optInt("webui_port", 5666);
         m.defaultUser = o.optString("default_user", "admin");
         JSONArray arr = o.optJSONArray("components");
         if (arr == null) return m;

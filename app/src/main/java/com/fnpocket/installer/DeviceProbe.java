@@ -88,9 +88,11 @@ final class DeviceProbe {
     }
 
     private static void evaluate(DeviceInfo d) {
+        boolean arm64 = "arm64-v8a".equals(d.abi);
+        boolean x64 = "x86_64".equals(d.abi);
         d.checks.add(new DeviceInfo.Check("处理器架构",
-                d.abi.isEmpty() ? "未知" : d.abi,
-                "arm64-v8a".equals(d.abi) ? 0 : 2));
+                d.abi.isEmpty() ? "未知" : (x64 ? d.abi + "（可体验界面，运行需 arm64）" : d.abi),
+                arm64 ? 0 : (x64 ? 1 : 2)));
 
         d.checks.add(new DeviceInfo.Check("Android 版本",
                 "Android " + d.androidRelease + " (API " + d.sdk + ")",

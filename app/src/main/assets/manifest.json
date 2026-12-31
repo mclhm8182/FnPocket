@@ -4,7 +4,7 @@
   "source_page": "https://www.fnnas.com/download-arm",
   "source_name": "飞牛 fnOS ARM 官方下载",
   "remote_manifest": "https://raw.githubusercontent.com/FnPocket/manifest/main/manifest.json",
-  "webui_port": 8000,
+  "webui_port": 5666,
   "default_user": "admin",
   "components": [
     {

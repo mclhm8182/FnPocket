@@ -95,41 +95,69 @@ final class LocalBuilder {
         if (code != 206 && code != 200) throw new Exception("官方源暂不可达 (HTTP " + code + ")");
     }
 
-    /** 生成仅监听 8000 的 nginx 配置：App 进程无权限绑定 80/443 */
-    private static File adaptNginx(File fnosDir, File rootfs) throws Exception {
-        File src = new File(rootfs, "usr/trim/nginx/conf/nginx.conf");
-        File dst = new File(fnosDir, "nginx-android.conf");
-        if (!src.isFile()) return dst;
-        StringBuilder sb = new StringBuilder();
-        try (BufferedReader br = new BufferedReader(new FileReader(src))) {
-            String line;
-            while ((line = br.readLine()) != null) {
-                String t = line.trim();
-                if (t.startsWith("listen ") || t.startsWith("ssl_certificate")) continue;
-                if (t.startsWith("server {")) {
-                    sb.append(line).append('\n').append("        listen 0.0.0.0:8000 default_server;\n");
-                    continue;
-                }
-                sb.append(line).append('\n');
-            }
+    /**
+     * 写 fnOS 网关端口配置：HTTP 5666，HTTPS 15667，关闭 80/443 跳转。
+     * App 进程没有绑定 1024 以下端口的权限，而 nginx 启动时会按这份配置重新生成 listen，
+     * 所以把 https 端口和高位跳转都挪开，只留下 5666 一个入口。
+     */
+    private static void writeGatewayConf(File rootfs) throws Exception {
+        File etc = new File(rootfs, "usr/trim/etc");
+        if (!etc.isDirectory()) etc.mkdirs();
+        writeText(new File(etc, "network_gateway_setting.conf"),
+                "{\"schema\":{\"http\":{\"port\":5666},\"https\":{\"port\":15667}},"
+                        + "\"force_https\":false,\"redirect\":false}");
+        writeText(new File(etc, "network_gateway_cert.conf"), "[]");
+    }
+
+    private static void writeText(File f, String text) throws Exception {
+        try (FileWriter fw = new FileWriter(f, false)) {
+            fw.write(text);
         }
-        try (FileWriter fw = new FileWriter(dst, false)) {
-            fw.write(sb.toString());
-        }
-        return dst;
+    }
+
+    /**
+     * fnOS 1.2 的 WebUI 用 nginx auth_request 到 /run/os-access-code.sock 校验"设备访问码"，
+     * 这个 socket 由 security_service 提供；手机本机只跑 WebUI 时没人应答，首页会被判 500。
+     * 这里落一个小脚本，启动时在容器内起个最小应答器，直接给放行。
+     */
+    private static void writeAccessCodeRelay(File rootfs) throws Exception {
+        File bin = new File(rootfs, "usr/trim/bin");
+        if (!bin.isDirectory()) bin.mkdirs();
+        String py = "import socket, os\n"
+                + "p = '/run/os-access-code.sock'\n"
+                + "try:\n"
+                + "    os.unlink(p)\n"
+                + "except OSError:\n"
+                + "    pass\n"
+                + "s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)\n"
+                + "s.bind(p)\n"
+                + "s.listen(64)\n"
+                + "while True:\n"
+                + "    c, _ = s.accept()\n"
+                + "    try:\n"
+                + "        c.settimeout(2)\n"
+                + "        try:\n"
+                + "            c.recv(4096)\n"
+                + "        except Exception:\n"
+                + "            pass\n"
+                + "        c.sendall(b'HTTP/1.1 200 OK\\r\\nContent-Length: 2\\r\\nConnection: close\\r\\n\\r\\n{}')\n"
+                + "    except Exception:\n"
+                + "        pass\n"
+                + "    c.close()\n";
+        writeText(new File(bin, "fnpocket-access-code.py"), py);
     }
 
     private static void writeStartScript(Context ctx, Manifest m, File fnosDir, File rootfs)
             throws Exception {
         File proot = ProotRuntime.ensure(ctx);
         File bin = proot.getParentFile();
-        File nginxConf = adaptNginx(fnosDir, rootfs);
+        writeGatewayConf(rootfs);
+        writeAccessCodeRelay(rootfs);
         String script = "#!/system/bin/sh\n"
                 + "# FnPocket 用户态容器启动脚本（PRoot，免 root，不修改系统分区）\n"
                 + "APP=" + ctx.getFilesDir().getAbsolutePath() + "\n"
                 + "BIN=" + bin.getAbsolutePath() + "\n"
                 + "ROOTFS=" + rootfs.getAbsolutePath() + "\n"
-                + "CONF=" + nginxConf.getAbsolutePath() + "\n"
                 + "export LD_LIBRARY_PATH=\"$BIN\"\n"
                 + "export PROOT_LOADER=\"$BIN/loader\"\n"
                 + "export PROOT_LOADER_32=\"$BIN/loader32\"\n"
@@ -138,11 +166,11 @@ final class LocalBuilder {
                 + "mkdir -p \"$APP/fnos/tmp\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
                 + "nohup \"$BIN/proot\" -0 -r \"$ROOTFS\" "
                 + "-b /proc:/proc -b /sys:/sys -b /dev:/dev -b /sdcard:/sdcard -b /storage:/storage "
-                + "-b \"$CONF\":/usr/trim/nginx/conf/nginx.conf "
                 + "-w / /bin/sh -c '"
                 + "export PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin; "
                 + "export HOME=/root; export TMPDIR=/tmp; "
                 + "/usr/trim/bin/triminit >/dev/null 2>&1 & "
+                + "python3 /usr/trim/bin/fnpocket-access-code.py >/dev/null 2>&1 & "
                 + "sleep 1; "
                 + "/usr/trim/bin/trim >/dev/null 2>&1 & "
                 + "/usr/trim/bin/system_startup.sh >/dev/null 2>&1 & "
