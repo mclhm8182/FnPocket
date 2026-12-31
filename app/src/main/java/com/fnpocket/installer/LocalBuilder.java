@@ -422,6 +422,9 @@ final class LocalBuilder {
                 + "export PROOT_TMP_DIR=\"$APP/fnos/tmp\"\n"
                 + "export PROOT_NO_SECCOMP=1\n"
                 + "export TZ=Asia/Shanghai\n"
+                // 首启管理员账号：新库没有普通用户，容器内据此创建 uid 1000 的管理员
+                + "export FNPOCKET_USER='" + Prefs.user(ctx).replace("'", "") + "'\n"
+                + "export FNPOCKET_PASS='" + Prefs.pass(ctx).replace("'", "") + "'\n"
                 + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
                 // 先停掉上一次的容器进程（主栈与 PostgreSQL），否则新旧两代同时跑会抢数据库与共享内存
                 + "for pf in \"$APP/fnos/logs/init.pid\" \"$APP/fnos/logs/postgres.pid\"; do\n"

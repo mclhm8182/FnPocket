@@ -136,7 +136,8 @@ public class LogActivity extends Activity {
         // 数据库/建表相关日志：trim 主服务启动时若拿不到 trim 库，handler 会加载失败但进程不退，
         // 之后所有服务都查不到表（登录必失败），这两处日志能直接定位
         String[] extra = {"usr/trim/logs/trim.log", "usr/trim/logs/triminit.log",
-                "var/log/fnpocket/trim.log", "var/log/fnpocket/triminit.log", "var/log/fnpocket/volume.log"};
+                "var/log/fnpocket/trim.log", "var/log/fnpocket/triminit.log", "var/log/fnpocket/volume.log",
+                "var/log/fnpocket/account.log"};
         for (String rel : extra) {
             File ef = new File(getFilesDir(), "fnos/rootfs/" + rel);
             if (!ef.isFile() || ef.length() == 0) continue;
@@ -157,7 +158,7 @@ public class LogActivity extends Activity {
                     if (!lf.isFile() || !lf.getName().endsWith(".log")) continue;
                     String nm = lf.getName().substring(0, lf.getName().length() - 4);
                     if (nm.equals("boot") || nm.equals("trim") || nm.equals("triminit")
-                            || nm.equals("volume")) continue;
+                            || nm.equals("volume") || nm.equals("account")) continue;
                     String tail = tailFile(lf, 6000);
                     int idx = tail.lastIndexOf("] exited ");
                     if (idx >= 0) {
@@ -313,58 +314,63 @@ public class LogActivity extends Activity {
         }
     }
 
-    /** 本机端口是否有进程在监听（读 /proc/net/tcp 与 tcp6，十六进制端口号） */
+    /** 探测本机端口能否连上：Android 10+ 不允许应用读 /proc/net/tcp，只能直接尝试建连。
+     *  主线程做网络 IO 会抛 NetworkOnMainThreadException，因此放到子线程并限时等待。 */
     private String probePort(int port) {
-        String hex = String.format("%04X", port);
-        StringBuilder found = new StringBuilder();
-        for (String f : new String[]{"/proc/net/tcp", "/proc/net/tcp6"}) {
-            File p = new File(f);
-            if (!p.isFile()) continue;
-            try (java.io.BufferedReader br = new java.io.BufferedReader(
-                    new java.io.InputStreamReader(new java.io.FileInputStream(p), "UTF-8"))) {
-                String line;
-                while ((line = br.readLine()) != null) {
-                    String[] c = line.trim().split("\\s+");
-                    if (c.length < 4) continue;
-                    String[] la = c[1].split(":");
-                    if (la.length == 2 && la[1].equalsIgnoreCase(hex) && c[3].equals("0A")) {
-                        if (found.length() > 0) found.append(", ");
-                        found.append(f.contains("tcp6") ? "tcp6" : "tcp4");
-                    }
-                }
-            } catch (Exception ignored) {
+        final String[] out = {"端口 " + port + "：探测超时"};
+        Thread t = new Thread(() -> {
+            try (java.net.Socket s = new java.net.Socket()) {
+                s.connect(new java.net.InetSocketAddress("127.0.0.1", port), 1500);
+                out[0] = "端口 " + port + "：可连接（服务在监听）";
+            } catch (Exception e) {
+                out[0] = "端口 " + port + "：不可连接（" + e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : " " + e.getMessage()) + "）";
             }
+        });
+        t.start();
+        try {
+            t.join(2000);
+        } catch (Exception ignored) {
         }
-        return "端口 " + port + "：" + (found.length() > 0 ? "监听中（" + found + "）" : "无监听");
+        return out[0];
     }
 
     /** 直接向本机端口发一次 HTTP 请求，返回状态码与响应开头，确认服务真的能应答 */
     private String probeHttp(int port) {
-        java.net.HttpURLConnection conn = null;
-        try {
-            java.net.URL u = new java.net.URL("http://127.0.0.1:" + port + "/");
-            conn = (java.net.HttpURLConnection) u.openConnection();
-            conn.setConnectTimeout(1500);
-            conn.setReadTimeout(2000);
-            conn.setInstanceFollowRedirects(false);
-            conn.setRequestProperty("User-Agent", "FnPocket-probe");
-            int code = conn.getResponseCode();
-            java.io.InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
-            String body = "";
-            if (in != null) {
-                byte[] buf = new byte[512];
-                int n = in.read(buf);
-                if (n > 0) body = new String(buf, 0, n, "UTF-8").replaceAll("\\s+", " ");
-                in.close();
+        final String[] out = {"HTTP 127.0.0.1:" + port + " → 探测超时"};
+        Thread t = new Thread(() -> {
+            java.net.HttpURLConnection conn = null;
+            try {
+                java.net.URL u = new java.net.URL("http://127.0.0.1:" + port + "/");
+                conn = (java.net.HttpURLConnection) u.openConnection();
+                conn.setConnectTimeout(1500);
+                conn.setReadTimeout(2000);
+                conn.setInstanceFollowRedirects(false);
+                conn.setRequestProperty("User-Agent", "FnPocket-probe");
+                int code = conn.getResponseCode();
+                java.io.InputStream in = code >= 400 ? conn.getErrorStream() : conn.getInputStream();
+                String body = "";
+                if (in != null) {
+                    byte[] buf = new byte[512];
+                    int n = in.read(buf);
+                    if (n > 0) body = new String(buf, 0, n, "UTF-8").replaceAll("\\s+", " ");
+                    in.close();
+                }
+                if (body.length() > 120) body = body.substring(0, 120) + "…";
+                out[0] = "HTTP 127.0.0.1:" + port + " → " + code + " " + body;
+            } catch (Exception e) {
+                out[0] = "HTTP 127.0.0.1:" + port + " → 失败：" + e.getClass().getSimpleName()
+                        + (e.getMessage() == null ? "" : " " + e.getMessage());
+            } finally {
+                if (conn != null) conn.disconnect();
             }
-            if (body.length() > 120) body = body.substring(0, 120) + "…";
-            return "HTTP 127.0.0.1:" + port + " → " + code + " " + body;
-        } catch (Exception e) {
-            return "HTTP 127.0.0.1:" + port + " → 失败：" + e.getClass().getSimpleName()
-                    + (e.getMessage() == null ? "" : " " + e.getMessage());
-        } finally {
-            if (conn != null) conn.disconnect();
+        });
+        t.start();
+        try {
+            t.join(3000);
+        } catch (Exception ignored) {
         }
+        return out[0];
     }
 
     /** 超长时保留末尾（最新的日志），开头用省略标记，避免截断后只剩旧报错 */
