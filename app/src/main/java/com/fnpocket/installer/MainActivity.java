@@ -3,40 +3,33 @@ package com.fnpocket.installer;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.content.Intent;
-import android.content.UriPermission;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.net.Uri;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
-import android.provider.DocumentsContract;
 import android.view.Gravity;
-import android.view.View;
 import android.widget.Button;
+import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
 import java.io.File;
-import java.io.FileOutputStream;
-import java.io.InputStream;
-import java.io.OutputStream;
-import java.util.Locale;
 
+/** 小 APK 主流程：检测 → 在线清单 → 断点续传下载 → 本地构建 → 启动 5666 后台 */
 public class MainActivity extends Activity {
-    private static final int REQ_PICK_ZIP = 1001;
-
     private final Handler ui = new Handler(Looper.getMainLooper());
     private TextView statusView;
     private TextView reportView;
-    private Button btnProbe;
-    private Button btnPick;
-    private Button btnInstall;
-    private Button btnExport;
+    private Button btnBuild;
+    private Button btnStart;
+    private Button btnOpen;
+    private Button btnSource;
     private DeviceInfo device;
-    private File selectedZip;
+    private Manifest manifest;
     private boolean busy = false;
 
     @Override
@@ -57,7 +50,7 @@ public class MainActivity extends Activity {
         root.addView(title);
 
         TextView subtitle = new TextView(this);
-        subtitle.setText("在安卓手机上原生运行飞牛 fnOS · 首个验证机型 Redmi Note 5 (whyred)");
+        subtitle.setText("小 APK 在线拉取 fnOS 并本地构建 · 首个验证机型 Redmi Note 5 (whyred)");
         subtitle.setTextSize(13);
         subtitle.setTextColor(Color.parseColor("#4B5563"));
         subtitle.setPadding(0, dp(2), 0, dp(12));
@@ -71,29 +64,29 @@ public class MainActivity extends Activity {
         statusView.setBackgroundColor(Color.parseColor("#E8F0FE"));
         root.addView(statusView, lp(0, 0));
 
-        LinearLayout buttons = new LinearLayout(this);
-        buttons.setOrientation(LinearLayout.HORIZONTAL);
-        buttons.setPadding(0, dp(12), 0, dp(8));
-        btnProbe = button("检测设备");
-        btnPick = button("选择刷机包");
-        buttons.addView(btnProbe, lp(1, 0));
-        buttons.addView(btnPick, lp(1, 0));
-        root.addView(buttons, lp(0, 0));
+        LinearLayout row1 = new LinearLayout(this);
+        row1.setOrientation(LinearLayout.HORIZONTAL);
+        row1.setPadding(0, dp(12), 0, dp(6));
+        btnBuild = button("一键获取并构建");
+        btnStart = button("启动飞牛后台");
+        row1.addView(btnBuild, lp(1, 0));
+        row1.addView(btnStart, lp(1, 0));
+        root.addView(row1, lp(0, 0));
 
-        LinearLayout buttons2 = new LinearLayout(this);
-        buttons2.setOrientation(LinearLayout.HORIZONTAL);
-        btnInstall = button("一键安装");
-        btnExport = button("导出 TWRP 脚本");
-        buttons2.addView(btnInstall, lp(1, 0));
-        buttons2.addView(btnExport, lp(1, 0));
-        root.addView(buttons2, lp(0, 0));
+        LinearLayout row2 = new LinearLayout(this);
+        row2.setOrientation(LinearLayout.HORIZONTAL);
+        btnOpen = button("打开 5666 后台");
+        btnSource = button("分发源设置");
+        row2.addView(btnOpen, lp(1, 0));
+        row2.addView(btnSource, lp(1, 0));
+        root.addView(row2, lp(0, 0));
 
         TextView warn = new TextView(this);
-        warn.setText("风险提示：原生刷机会清空 fnos_root 并覆盖 boot，可能导致变砖或数据丢失。请勿在主力机操作，刷机前完整备份。本项目与小米、飞牛官方无关。");
+        warn.setText("说明：本 APK 不含系统镜像，首次运行按在线清单从飞牛官方 ARM 源拉取并本地组装。支持断点续传与 SHA256 校验；不刷机、不写系统分区。项目与小米、飞牛官方无关。");
         warn.setTextSize(12);
-        warn.setTextColor(Color.parseColor("#B91C1C"));
+        warn.setTextColor(Color.parseColor("#92400E"));
         warn.setPadding(dp(10), dp(10), dp(10), dp(10));
-        warn.setBackgroundColor(Color.parseColor("#FEF2F2"));
+        warn.setBackgroundColor(Color.parseColor("#FFFBEB"));
         root.addView(warn, lp(0, dp(10)));
 
         ScrollView scroll = new ScrollView(this);
@@ -109,10 +102,10 @@ public class MainActivity extends Activity {
 
         setContentView(root);
 
-        btnProbe.setOnClickListener(v -> runProbe());
-        btnPick.setOnClickListener(v -> pickPackage());
-        btnInstall.setOnClickListener(v -> confirmInstall());
-        btnExport.setOnClickListener(v -> exportScript());
+        btnBuild.setOnClickListener(v -> startBuild());
+        btnStart.setOnClickListener(v -> startFnOs());
+        btnOpen.setOnClickListener(v -> openWebUi());
+        btnSource.setOnClickListener(v -> configureSource());
 
         runProbe();
     }
@@ -129,8 +122,7 @@ public class MainActivity extends Activity {
     }
 
     private LinearLayout.LayoutParams lp(int w, int h, int weight) {
-        LinearLayout.LayoutParams p = new LinearLayout.LayoutParams(w, h, weight);
-        return p;
+        return new LinearLayout.LayoutParams(w, h, weight);
     }
 
     private int dp(int v) {
@@ -142,129 +134,101 @@ public class MainActivity extends Activity {
         statusView.setTextColor(color);
     }
 
+    private void appendLog(String s) {
+        reportView.append(s);
+    }
+
     private void runProbe() {
-        if (busy) return;
-        setStatus("正在检测设备（只读）...", Color.parseColor("#1D4ED8"));
+        setStatus("正在只读检测设备...", Color.parseColor("#1D4ED8"));
         new Thread(() -> {
             DeviceInfo d = DeviceProbe.probe(this);
+            Manifest m = Manifest.loadBundled(this);
             ui.post(() -> {
                 device = d;
-                renderReport(d);
+                manifest = m;
+                renderReport(d, m);
                 if (d.isEligibleDevice()) {
-                    setStatus("设备满足准入条件" + (d.canInstallInApp() ? "，可执行一键安装" : "，需先准备 root 与 fnos_root 分区"),
-                            Color.parseColor("#15803D"));
+                    setStatus("设备满足准入条件，可在线获取并构建 fnOS", Color.parseColor("#15803D"));
                 } else {
-                    setStatus("设备不满足准入条件，已禁止安装", Color.parseColor("#B91C1C"));
+                    setStatus("设备不满足准入条件，已禁止构建", Color.parseColor("#B91C1C"));
                 }
             });
         }).start();
     }
 
-    private void renderReport(DeviceInfo d) {
+    private void renderReport(DeviceInfo d, Manifest m) {
         StringBuilder sb = new StringBuilder();
         sb.append("=== 设备检测（只读） ===\n");
         sb.append("型号: ").append(d.model).append("\n");
-        sb.append("代号: ").append(d.codename).append("  /  boot.device: ").append(d.bootDevice).append("\n");
-        sb.append("槽位: ").append(d.slotSuffix.isEmpty() ? "A-only" : "A/B (" + d.slotSuffix + ")").append("\n");
+        sb.append("代号: ").append(d.codename).append("  /  ABI: ").append(d.abi).append("\n");
+        sb.append("Root: ").append(d.rootAvailable ? "su 可用" : "未 root").append("\n");
         sb.append("局域网 IP: ").append(d.localIp).append("\n\n");
-
         sb.append("=== 准入判定 ===\n");
         for (DeviceInfo.Check c : d.checks) {
-            String tag = c.state == 0 ? "[通过]" : (c.state == 1 ? "[注意]" : "[阻断]");
-            sb.append(tag).append(" ").append(c.title).append(": ").append(c.detail).append("\n");
+            sb.append(c.state == 0 ? "[通过] " : (c.state == 1 ? "[注意] " : "[阻断] "))
+                    .append(c.title).append(": ").append(c.detail).append("\n");
         }
-
-        if (d.profile != null) {
-            sb.append("\n=== 机型说明 ===\n");
-            sb.append("分区方案: ").append(d.profile.optString("partition_scheme")).append("\n");
-            sb.append("boot 分区: ").append(d.profile.optString("boot_partition")).append("\n");
-            sb.append("fnos_root: ext4, 建议 >= ").append(d.profile.optLong("fnos_root_recommended_gib", 20)).append(" GiB\n");
-            sb.append("分区提示: ").append(d.profile.optString("partition_note")).append("\n");
-            String gaps = d.profile.optString("known_gaps", "");
-            if (!gaps.isEmpty()) sb.append("主线内核缺口: ").append(gaps).append("\n");
+        sb.append("\n=== 在线分发源 ===\n");
+        sb.append("官方来源: ").append(m.sourceName).append(" (").append(m.sourcePage).append(")\n");
+        sb.append("清单版本: fnOS ").append(m.fnosVersion.isEmpty() ? "未设置" : m.fnosVersion).append("\n");
+        sb.append("远端清单: ").append(m.remoteManifest.isEmpty() ? "未配置" : m.remoteManifest).append("\n");
+        sb.append("本地构建状态: ").append(LocalBuilder.isBuilt(this) ? "已就绪" : "未构建").append("\n");
+        sb.append("\n所需组件:\n");
+        for (Manifest.Component c : m.componentsFor(d.codename)) {
+            sb.append("  - ").append(c.name).append(" : ")
+                    .append(c.url.isEmpty() ? "待发布" : (c.size > 0 ? c.size / (1024 * 1024) + " MiB" : "按需下载"))
+                    .append("\n");
         }
-        sb.append("\n=== 刷机包 ===\n");
-        sb.append(selectedZip == null ? "尚未选择" : selectedZip.getName()).append("\n");
         reportView.setText(sb.toString());
         updateButtons();
     }
 
     private void updateButtons() {
-        boolean ready = device != null && device.canInstallInApp() && selectedZip != null && !busy;
-        btnInstall.setEnabled(ready);
-        btnExport.setEnabled(device != null && device.profile != null && !busy);
-        btnProbe.setEnabled(!busy);
-        btnPick.setEnabled(!busy);
+        boolean eligible = device != null && device.isEligibleDevice();
+        btnBuild.setEnabled(eligible && !busy);
+        btnStart.setEnabled(eligible && LocalBuilder.isBuilt(this) && !busy);
+        btnOpen.setEnabled(!busy);
+        btnSource.setEnabled(!busy);
     }
 
-    private void pickPackage() {
-        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
-        intent.addCategory(Intent.CATEGORY_OPENABLE);
-        intent.setType("application/zip");
-        intent.putExtra(DocumentsContract.EXTRA_INITIAL_URI, Uri.parse("content://com.android.externalstorage.documents/document/primary%3ADownload"));
-        startActivityForResult(intent, REQ_PICK_ZIP);
-    }
-
-    @Override
-    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
-        super.onActivityResult(requestCode, resultCode, data);
-        if (requestCode == REQ_PICK_ZIP && resultCode == RESULT_OK && data != null && data.getData() != null) {
-            Uri uri = data.getData();
-            try {
-                int flags = Intent.FLAG_GRANT_READ_URI_PERMISSION;
-                getContentResolver().takePersistableUriPermission(uri, flags);
-            } catch (Exception ignored) {
-            }
-            File dest = new File(getFilesDir(), "selected-package.zip");
-            new Thread(() -> {
-                try (InputStream in = getContentResolver().openInputStream(uri);
-                     OutputStream out = new FileOutputStream(dest)) {
-                    byte[] buf = new byte[65536];
-                    int n;
-                    while ((n = in.read(buf)) > 0) out.write(buf, 0, n);
-                    selectedZip = dest;
-                    ui.post(() -> {
-                        setStatus("已载入刷机包: " + dest.length() / (1024 * 1024) + " MiB", Color.parseColor("#1D4ED8"));
-                        if (device != null) renderReport(device);
-                    });
-                } catch (Exception e) {
-                    ui.post(() -> setStatus("读取刷机包失败: " + e.getMessage(), Color.parseColor("#B91C1C")));
-                }
-            }).start();
+    private Manifest resolveManifest(Manifest base) {
+        if (base == null || base.remoteManifest.isEmpty()) return base;
+        try {
+            Manifest fresh = Manifest.fetch(base.remoteManifest);
+            if (!fresh.components.isEmpty()) return fresh;
+        } catch (Exception e) {
+            ui.post(() -> appendLog("远端清单暂不可达，使用内置清单：" + e.getMessage() + "\n"));
         }
+        return base;
     }
 
-    private void confirmInstall() {
-        if (device == null || !device.canInstallInApp() || selectedZip == null) return;
-        String bootDev = "/dev/block/by-name/" + device.profile.optString("boot_partition", "boot");
-        new AlertDialog.Builder(this)
-                .setTitle("确认写入 " + device.codename + "？")
-                .setMessage("将清空 fnos_root 并覆盖 " + bootDev + "，原 boot 会自动备份到 /sdcard/Download/fnpocket-backup/。\n\n"
-                        + "仅当刷机包与 " + device.codename + " 匹配时才可继续。变砖与数据丢失风险自负，是否继续？")
-                .setPositiveButton("继续安装", (dialog, which) -> doInstall())
-                .setNegativeButton("取消", null)
-                .show();
-    }
-
-    private void doInstall() {
+    private void startBuild() {
+        if (device == null || !device.isEligibleDevice() || busy) return;
         busy = true;
         updateButtons();
-        DeviceInfo d = device;
-        File zip = selectedZip;
+        final DeviceInfo d = device;
+        final Manifest base = manifest;
         new Thread(() -> {
             try {
-                ui.post(() -> setStatus("校验并解包刷机包...", Color.parseColor("#1D4ED8")));
-                PackageVerifier.Payload p = PackageVerifier.unpack(zip, new File(getFilesDir(), "payload"), d.codename);
-                ui.post(() -> appendLog("SHA256 校验通过\n  rootfs: " + p.sha256Rootfs + "\n  boot: " + p.sha256Boot + "\n"));
-                String result = Installer.install(d, p, text -> ui.post(() -> appendLog(text + "\n")));
+                ui.post(() -> {
+                    setStatus("正在连接分发清单...", Color.parseColor("#1D4ED8"));
+                    appendLog("\n=== 开始在线获取并构建 ===\n");
+                });
+                final Manifest active = resolveManifest(base);
+                String result = LocalBuilder.build(this, d, active,
+                        (name, downloaded, total) -> ui.post(() ->
+                                setStatus("下载 " + name + " · " + downloaded / (1024 * 1024)
+                                        + (total > 0 ? " / " + total / (1024 * 1024) : "") + " MiB",
+                                        Color.parseColor("#1D4ED8"))),
+                        text -> ui.post(() -> appendLog(text + "\n")));
                 ui.post(() -> {
                     appendLog(result + "\n");
-                    setStatus("安装完成，请重启手机", Color.parseColor("#15803D"));
+                    setStatus("构建完成，可启动飞牛后台", Color.parseColor("#15803D"));
                 });
             } catch (Exception e) {
                 ui.post(() -> {
-                    appendLog("安装失败: " + e.getMessage() + "\n");
-                    setStatus("安装失败，请查看日志", Color.parseColor("#B91C1C"));
+                    appendLog("构建失败: " + e.getMessage() + "\n");
+                    setStatus("构建未完成，详见日志", Color.parseColor("#B91C1C"));
                 });
             } finally {
                 busy = false;
@@ -273,18 +237,46 @@ public class MainActivity extends Activity {
         }).start();
     }
 
-    private void exportScript() {
-        if (device == null || device.profile == null) return;
+    private void startFnOs() {
+        if (device == null || manifest == null) return;
+        new Thread(() -> {
+            String r = LocalBuilder.start(this, device, manifest);
+            ui.post(() -> {
+                appendLog(r + "\n");
+                setStatus(r.startsWith("启动失败") ? "启动失败" : "已发起启动",
+                        r.startsWith("启动失败") ? Color.parseColor("#B91C1C") : Color.parseColor("#15803D"));
+            });
+        }).start();
+    }
+
+    private void openWebUi() {
+        int port = manifest == null ? 5666 : manifest.webuiPort;
+        String ip = device == null ? "<手机IP>" : device.localIp;
         try {
-            String path = Installer.exportTwrpScript(device, getFilesDir());
-            appendLog("已导出 TWRP 脚本: " + path + "\n");
-            Toast.makeText(this, "已导出到 " + path, Toast.LENGTH_LONG).show();
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse("http://" + ip + ":" + port)));
         } catch (Exception e) {
-            Toast.makeText(this, "导出失败: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            Toast.makeText(this, "请手动打开 http://" + ip + ":" + port, Toast.LENGTH_LONG).show();
         }
     }
 
-    private void appendLog(String s) {
-        reportView.append(s);
+    private void configureSource() {
+        EditText input = new EditText(this);
+        input.setHint("https://.../manifest.json");
+        input.setText(manifest == null ? "" : manifest.remoteManifest);
+        input.setSingleLine(true);
+        new AlertDialog.Builder(this)
+                .setTitle("在线分发清单地址")
+                .setMessage("默认从 FnPocket 清单服务拉取 fnOS 组件；也可指向你自建的清单。官方镜像说明见 "
+                        + (manifest == null ? "https://www.fnnas.com/download-arm" : manifest.sourcePage))
+                .setView(input)
+                .setPositiveButton("保存并重试", (dialog, which) -> {
+                    String url = input.getText().toString().trim();
+                    Manifest m = manifest == null ? Manifest.loadBundled(this) : manifest;
+                    m.remoteManifest = url;
+                    manifest = m;
+                    runProbe();
+                })
+                .setNegativeButton("取消", null)
+                .show();
     }
 }

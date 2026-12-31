@@ -32,11 +32,11 @@ QEMU 全系统模拟在 ARM 手机上跑完整 Linux，调不到手机 GPU，纯
 
 准入硬门槛：arm64-v8a 架构、Bootloader 可解锁、有主线或近主线 aarch64 内核、内存 ≥ 2GB（建议 ≥ 4GB）、闪存 ≥ 32GB（建议 ≥ 64GB）、能拆出 ≥ 12GiB 的 `fnos_root`。不满足的机型（32 位 ARM、BL 锁死、内核停更、内存过小）会被检测脚本直接拦下，不会尝试刷入。详见 [机型适配指南](docs/DEVICE_PORTING.md) 与 [适配路线图](docs/ROADMAP.md)。
 
-## 安卓端一键安装器 App
+## 安卓端小 APK：在线拉取 + 本地构建
 
-`app/` 已经实现并编译出可安装的 APK（最低 **Android 5.0 / API 21**，无第三方依赖）：打开后自动做只读设备检测与准入判定，选择刷机包后校验 SHA256、安全解包，root 环境下先备份 boot 再写入 rootfs 与 boot；无 root 时导出 TWRP 脚本供 Recovery 执行。详见 [App 说明](docs/APP.md)。
+`app/` 已经实现并编译出可安装的 APK（最低 **Android 5.0 / API 21**，几十 KB，无第三方依赖），形态对标 iDroid：**APK 本身不含系统镜像**，打开后自动做只读设备检测与准入判定，连接在线分发清单，按机型断点续传下载 fnOS ARM 组件并做 SHA256 校验，再在手机本地组装用户空间、生成启动脚本，直接进 `http://<手机IP>:5666` 的飞牛后台。不打包巨无霸镜像，也不写系统分区。详见 [App 说明](docs/APP.md)。
 
-需要说清的是：**APK 是安装器，不是装好系统的成品包**。whyred 的内核与飞牛 ARM rootfs 组合还在 bring-up，符合规范的刷机包尚未发布；在包出来之前，APK 可以先用测试包验证整条检测、校验与写入流程。
+和 iDroid 的差异要讲明白：iDroid 靠用户态 ikernel 扮演 XNU、Metal 转 Vulkan，让 iOS 用户空间直接跑在安卓上；飞牛 fnOS 是 Debian 系 Linux，本地组装后的用户空间启动依赖 root 执行 chroot（无 root 时无法监听 5666 或运行 Docker）。同时飞牛官方目前没有面向手机的通用镜像，在线清单里的组件由 FnPocket 构建服务从[官方 ARM 镜像](https://www.fnnas.com/download-arm)提取发布，组件直链发布前 APK 会把状态明确标为「待发布」，不会假装下载成功。
 
 ## 目标使用流程
 

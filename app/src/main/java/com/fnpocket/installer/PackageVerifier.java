@@ -33,6 +33,22 @@ final class PackageVerifier {
         return sb.toString();
     }
 
+    static String md5(File file) throws Exception {
+        return digest(file, "MD5");
+    }
+
+    private static String digest(File file, String algo) throws Exception {
+        MessageDigest md = MessageDigest.getInstance(algo);
+        byte[] buf = new byte[65536];
+        try (InputStream in = new FileInputStream(file)) {
+            int n;
+            while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+        }
+        StringBuilder sb = new StringBuilder();
+        for (byte b : md.digest()) sb.append(String.format(Locale.US, "%02x", b & 0xff));
+        return sb.toString();
+    }
+
     /** 解析 SHA256SUMS.txt，格式: "<hex>  <filename>" */
     static Map<String, String> parseSums(String content) {
         Map<String, String> map = new HashMap<>();
