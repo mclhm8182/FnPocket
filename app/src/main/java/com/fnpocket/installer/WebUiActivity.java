@@ -10,6 +10,9 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ProgressBar;
 
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
 /** 全屏内嵌飞牛 fnOS 后台，点一下即进，无需跳出到浏览器 */
 public class WebUiActivity extends Activity {
     public static final String EXTRA_URL = "url";
@@ -36,7 +39,7 @@ public class WebUiActivity extends Activity {
         s.setDatabaseEnabled(true);
         s.setCacheMode(WebSettings.LOAD_DEFAULT);
         s.setMixedContentMode(WebSettings.MIXED_CONTENT_ALWAYS_ALLOW);
-        s.setUserAgentString(s.getUserAgentString() + " FnPocket/0.1.3");
+        s.setUserAgentString(s.getUserAgentString() + " FnPocket/0.1.6");
 
         web.setWebViewClient(new WebViewClient() {
             @Override
@@ -60,9 +63,42 @@ public class WebUiActivity extends Activity {
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
         setContentView(root);
 
-        String url = getIntent().getStringExtra(EXTRA_URL);
-        if (url == null || url.isEmpty()) url = "http://127.0.0.1:5666";
-        web.loadUrl(url);
+        String u = getIntent().getStringExtra(EXTRA_URL);
+        if (u == null || u.isEmpty()) u = "http://127.0.0.1:5666";
+        final String url = u;
+
+        final int chrome = chromeVersion(s.getUserAgentString());
+        if (chrome > 0 && chrome < 80) {
+            // fnOS 1.2 的前端用了可选链等语法，Chromium 80 以下解析不了，页面会一直卡在加载图上
+            new android.app.AlertDialog.Builder(this)
+                    .setTitle("WebView 内核偏旧")
+                    .setMessage("当前 Android System WebView 为 Chromium " + chrome
+                            + "，fnOS 1.2 的后台页面需要 Chromium 80 以上。\n\n"
+                            + "可以到应用商店更新「Android System WebView」，或者改用系统浏览器打开：\n" + url)
+                    .setPositiveButton("试着加载", (d, w) -> web.loadUrl(url))
+                    .setNeutralButton("用浏览器打开", (d, w) -> {
+                        try {
+                            startActivity(new android.content.Intent(
+                                    android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)));
+                        } catch (Exception ignored) {
+                        }
+                        finish();
+                    })
+                    .setNegativeButton("取消", (d, w) -> finish())
+                    .setCancelable(false)
+                    .show();
+        } else {
+            web.loadUrl(url);
+        }
+    }
+
+    private static int chromeVersion(String ua) {
+        try {
+            Matcher m = Pattern.compile("Chrome/(\\d+)").matcher(ua == null ? "" : ua);
+            if (m.find()) return Integer.parseInt(m.group(1));
+        } catch (Exception ignored) {
+        }
+        return 0;
     }
 
     private int dp(int v) {
