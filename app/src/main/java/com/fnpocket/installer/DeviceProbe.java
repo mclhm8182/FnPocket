@@ -189,7 +189,7 @@ final class DeviceProbe {
         long fullBytes = (long) (full * 1073741824.0);
         String pkgText = packageBytesNeeded > 0
                 ? String.format(java.util.Locale.US, "系统镜像 %.1f GiB + 解压约 %.0f GiB", download, SYSTEM_ROOTFS_GIB)
-                : String.format(java.util.Locale.US, "解压约 %.0f GiB（已下载的系统包直接复用，无需再下）", SYSTEM_ROOTFS_GIB);
+                : String.format(java.util.Locale.US, "已下载系统包直接复用 + 解压约 %.0f GiB", SYSTEM_ROOTFS_GIB);
         String avail = String.format(java.util.Locale.US, "%.1f GiB", availableBytes / 1073741824.0);
         int state;
         String req;
