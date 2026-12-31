@@ -26,15 +26,16 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 
 ## 截图
 
-<p align="center">
-  <img src="docs/screenshots/39-apk-main-copy-buttons.png" alt="FnPocket 手机端" width="300">
-  <img src="docs/screenshots/21-fnos-desktop.png" alt="fnOS 桌面" width="300">
-  <img src="docs/screenshots/26-fnos-storage.png" alt="存储空间" width="300">
-</p>
+| 截图 | 内容 |
+| --- | --- |
+| <img src="docs/screenshots/43-apk-device-check-requirements.png" width="220"> | **设备自检（手机端）** — 处理器、系统版本、内核、内存、存储逐项列出要求与当前值，不通过的项会写明差多少 |
+| <img src="docs/screenshots/39-apk-main-copy-buttons.png" width="220"> | **主界面（手机端）** — 飞牛账户与随机密码（可一键复制）、存储空间滑块、运行权限清单 |
+| <img src="docs/screenshots/21-fnos-desktop.png" width="420"> | **fnOS 桌面（容器内）** — 装好后进入的飞牛桌面 |
+| <img src="docs/screenshots/26-fnos-storage.png" width="420"> | **存储空间（容器内）** — 卷容量就是安装前滑块选的 8 GB |
+| <img src="docs/screenshots/27-fnos-files.png" width="420"> | **文件管理（容器内）** — 含挂进「手机存储」的相册与下载目录 |
+| <img src="docs/screenshots/30-fnos-appcenter.png" width="420"> | **应用中心（容器内）** — 官方与社区应用，可手动安装 `.fpk` |
 
-<p align="center">
-  手机端向导（账户、存储、运行权限） · 跑起来的 fnOS 桌面 · 存储空间（容量就是滑块选的 8 GB）
-</p>
+全部截图见 [docs/screenshots](docs/screenshots)。
 
 ## 能做什么
 
