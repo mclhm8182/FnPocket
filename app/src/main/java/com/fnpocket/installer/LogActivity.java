@@ -70,6 +70,15 @@ public class LogActivity extends Activity {
         root.addView(scroll, new LinearLayout.LayoutParams(MP, 0, 1));
 
         setContentView(root);
+        // 状态栏跟随应用主色，避免系统默认的灰色底
+        {
+            android.view.Window w = getWindow();
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(Color.parseColor("#F5F6F8"));
+            android.view.View decor = w.getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
 
         refresh.setOnClickListener(v -> load());
         export.setOnClickListener(v -> export());
@@ -143,7 +152,8 @@ public class LogActivity extends Activity {
         // 之后所有服务都查不到表（登录必失败），这两处日志能直接定位
         String[] extra = {"usr/trim/logs/trim.log", "usr/trim/logs/triminit.log",
                 "var/log/fnpocket/trim.log", "var/log/fnpocket/triminit.log", "var/log/fnpocket/volume.log",
-                "var/log/fnpocket/account.log"};
+                "var/log/fnpocket/account.log",
+                "run/fnos-volume-semantics.log", "run/fnos-perm-access.log"};
         for (String rel : extra) {
             File ef = new File(getFilesDir(), "fnos/rootfs/" + rel);
             if (!ef.isFile() || ef.length() == 0) continue;
@@ -191,6 +201,18 @@ public class LogActivity extends Activity {
             sb.append("\n==== 容器服务状态汇总 ====\n");
             sb.append(crashing.length() > 0 ? crashing.toString() : "  无异常退出\n");
             sb.append(alive);
+            // 常驻但未退出的服务也可能初始化失败（例如 resmon_service 起来却没注册 appcgi），
+            // 固定带上几个关键服务的末尾输出，方便定位性能条 NaN、应用中心空列表等问题
+            sb.append("\n==== 关键服务日志（末尾） ====\n");
+            for (String key : new String[]{"resmon_service", "trim_http_cgi", "bridge", "trim_app_center", "multiple_downloads", "dlcenter", "dockermgr", "sysinfo_service", "network_service", "usersrv"}) {
+                File kf = new File(sdir, key + ".log");
+                if (!kf.isFile() || kf.length() == 0) continue;
+                sb.append("--- ").append(key).append(" ---\n");
+                int budget = key.equals("resmon_service") || key.equals("dbus")
+                        || key.equals("trim_app_center") ? 1800 : 6000;
+                sb.append(clipTail(tailFile(kf, budget * 2), budget));
+                if (!sb.toString().endsWith("\n")) sb.append("\n");
+            }
         }
         // 端口与 HTTP 探测：5666 元数据桥、5665 nginx、5432 postgres 是否在监听，能否真的应答
         sb.append("\n==== 端口与 HTTP 探测 ====\n");

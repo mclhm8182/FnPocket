@@ -111,7 +111,6 @@ final class LocalBuilder {
         FnLog.i(ctx, "部署兼容层 / 服务守护 / 网络与显示适配");
         ProotRuntime.ensure(ctx);
         deployRuntime(ctx, rootfs);
-        AccountSetup.ensureAdmin(ctx, rootfs);
         FnLog.i(ctx, "适配端口 5666 / 15667 与访问码应答");
         writeStartScript(ctx, m, fnosDir, rootfs);
 
@@ -426,7 +425,7 @@ final class LocalBuilder {
                 // 首启管理员账号：新库没有普通用户，容器内据此创建 uid 1000 的管理员
                 + "export FNPOCKET_USER='" + Prefs.user(ctx).replace("'", "") + "'\n"
                 + "export FNPOCKET_PASS='" + Prefs.pass(ctx).replace("'", "") + "'\n"
-                + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
+                + "mkdir -p \"$APP/fnos/tmp\" \"$APP/fnos/logs\" \"$APP/fnos/sys-pci\" \"$ROOTFS/proc\" \"$ROOTFS/sys\" \"$ROOTFS/dev\" \"$ROOTFS/run\" \"$ROOTFS/tmp\"\n"
                 // 先停掉上一次的容器进程（主栈与 PostgreSQL），否则新旧两代同时跑会抢数据库与共享内存
                 + "for pf in \"$APP/fnos/logs/init.pid\" \"$APP/fnos/logs/postgres.pid\"; do\n"
                 + "  [ -f \"$pf\" ] && kill -9 \"$(cat \"$pf\" 2>/dev/null)\" 2>/dev/null\n"
@@ -450,7 +449,10 @@ final class LocalBuilder {
                 // 手机存储共享：把手机 /sdcard 挂到 /vol1/1000/手机存储，飞牛里直接读写相册、下载等文件
                 + "PHONE=\"\"\n"
                 + "if [ -d /storage/emulated/0 ]; then PHONE=/storage/emulated/0; elif [ -d /sdcard ]; then PHONE=/sdcard; fi\n"
-                + "BINDS=\"-b /proc:/proc -b /sys:/sys -b /dev:/dev -b /sdcard:/sdcard -b /storage:/storage\"\n"
+                // Android 没有 /sys/bus/pci/devices，resmon_service 的 pcilib 打不开就退出，
+                // 导致顶部性能条 appcgi.resmon.gen 报 E_NO_SUCH_APP_CGI、CPU/RAM 显示 NaN%。
+                // 给它绑一个空目录，让硬件枚举直接返回空列表而不再崩溃。
+                + "BINDS=\"-b /proc:/proc -b /sys:/sys -b /dev:/dev -b /sdcard:/sdcard -b /storage:/storage -b $APP/fnos/sys-pci:/sys/bus/pci/devices\"\n"
                 + "if [ -n \"$PHONE\" ] && [ -d \"$ROOTFS/vol1/1000/手机存储\" ]; then BINDS=\"$BINDS -b $PHONE:/vol1/1000/手机存储\"; fi\n"
                 + "nohup \"$BIN/libproot.so\" -0 -r \"$ROOTFS\" $BINDS "
                 + "-w / /bin/bash /usr/local/sbin/fnpocket-init.sh >$APP/fnos/logs/init.log 2>&1 &\n"
@@ -533,8 +535,6 @@ final class LocalBuilder {
             FnLog.w(ctx, "重写启动脚本失败：" + e.getMessage());
         }
         syncRuntime(ctx, rootfsDir(ctx));
-        // 管理员账号由 App 直接写进 rootfs，必须在 PRoot 起来、trim 缓存 passwd 之前完成
-        AccountSetup.ensureAdmin(ctx, rootfsDir(ctx));
         syncDns(ctx);
         Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
         if (!r.ok()) {
@@ -557,7 +557,6 @@ final class LocalBuilder {
             } catch (Exception ignore) {
             }
             syncRuntime(ctx, rootfsDir(ctx));
-            AccountSetup.ensureAdmin(ctx, rootfsDir(ctx));
             syncDns(ctx);
             Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
             if (!r.ok()) {

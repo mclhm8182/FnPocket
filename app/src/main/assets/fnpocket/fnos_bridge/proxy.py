@@ -70,6 +70,13 @@ SYNTHESIZE_ON_FAILURE = frozenset({
     "appcgi.sysinfo.getTrimDisk",
     "appcgi.sysinfo.getTrimMachineFeature",
     "appcgi.sysinfo.getReservedPartition",
+    # FnPocket 的 /vol1 是目录卷而非真实磁盘/存储池，trim 上游 stor.* 会失败；
+    # 仍须 authorized=True 才会放行合成元数据，避免伪造未登录响应。
+    "stor.listStor",
+    "stor.state",
+    "stor.state2",
+    "stor.general",
+    "stor.getStorGeneral",
 })
 
 
@@ -332,6 +339,10 @@ class BridgeProxy:
         self.registry = registry
         self.state = state
         self.verbose = verbose
+        # FnPocket 是单管理员本地实例，前端会开多条 WebSocket；登录/令牌刷新
+        # 可能发生在其中一条连接上，而 stor.* 合成请求来自另一条连接。
+        # 共享认证状态，避免“存储空间管理无空间、应用中心提示存储空间不可用”。
+        self.shared_auth = ConnectionAuth()
         self._server: Optional[asyncio.AbstractServer] = None
 
     def log(self, message: str) -> None:
@@ -477,7 +488,7 @@ class BridgeProxy:
         up_reader, up_writer = await self._open_upstream()
         client_write_lock = asyncio.Lock()
         pending: Dict[str, Tuple[str, Dict]] = {}
-        auth = ConnectionAuth()
+        auth = self.shared_auth
         try:
             headers = [
                 (key, value)

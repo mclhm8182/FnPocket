@@ -13,7 +13,7 @@ chown messagebus:messagebus /run/dbus 2>/dev/null
 : > $L/account.log
 : > $L/trim.log
 log(){ echo "[$(date +%T)] $*" >> $L/boot.log; }
-sup(){ name=$1; shift; log "sup $name"; ( while true; do "$@" >> $L/$name.log 2>&1; echo "[$(date +%T)] exited $?" >> $L/$name.log; sleep 3; done ) & }
+sup(){ name=$1; shift; : > $L/$name.log; log "sup $name"; ( while true; do "$@" >> $L/$name.log 2>&1; echo "[$(date +%T)] exited $?" >> $L/$name.log; sleep 3; done ) & }
 
 # 虚拟存储卷 /vol1（PRoot 里只是 rootfs 下的普通目录，不占真实块设备）：
 # 1) 生成带 /vol1 挂载项的 mountinfo 副本；2) 建用户目录；3) 向 fnOS 库登记卷
@@ -30,11 +30,16 @@ export FNOS_VOLUME_ALLOW_UNMOUNTED=1
 # 预加载顺序很重要：perm_access 先接住 trimfs magic faccessat，volume_semantics 管回收站/ACL，
 # libfnpocket-compat 最后兜底 PRoot 的 statx/access/mountinfo
 export LD_PRELOAD="/usr/lib/perm_access.so:/usr/lib/volume_semantics.so:/usr/lib/libfnpocket-compat.so"
+log "compat runtime ready"
+
+# PostgreSQL 的 su/psql 不需要 fnOS 兼容层；NDK 版 compat 库在非 root uid 下会干扰它，
+# 因此单独清掉 LD_PRELOAD/LD_LIBRARY_PATH 再执行
+pgsql(){ env -u LD_PRELOAD -u LD_LIBRARY_PATH su -s /bin/sh postgres -c "$1"; }
 
 # 1) 等 PostgreSQL 就绪
 PGOK=0
 for i in $(seq 1 120); do
-  if [ -S /var/run/postgresql/.s.PGSQL.5432 ] && su -s /bin/sh postgres -c "/usr/lib/postgresql/15/bin/pg_isready -q"; then PGOK=1; break; fi
+  if [ -S /var/run/postgresql/.s.PGSQL.5432 ] && pgsql "/usr/lib/postgresql/15/bin/pg_isready -q"; then PGOK=1; break; fi
   sleep 0.5
 done
 if [ "$PGOK" = 1 ]; then log "pg ready"; else log "postgres 未就绪：等待 60 秒超时（数据库没起来，登录会失败）"; fi
@@ -47,7 +52,7 @@ sup timedated /lib/systemd/systemd-timedated
 
 # 3) triminit 负责建 trim 库（对应 systemd 的 trim_init.service，必须先完成）
 trimdb_ready(){
-  [ "$(su -s /bin/sh postgres -c "psql -XtA -d postgres -c \"SELECT 1 FROM pg_database WHERE datname='trim'\"" 2>/dev/null | tr -d '[:space:]')" = "1" ]
+  [ "$(pgsql "psql -XtA -d postgres -c \"SELECT 1 FROM pg_database WHERE datname='trim'\"" 2>/dev/null | tr -d '[:space:]')" = "1" ]
 }
 /usr/trim/bin/triminit > $L/triminit.log 2>&1 &
 TRIMDB=0
@@ -59,7 +64,7 @@ done
 # 兜底直接建一个空的 trim 库，后面的 trim 主服务会用 CREATE TABLE IF NOT EXISTS 补齐所有表
 if [ "$TRIMDB" != 1 ] && [ "$PGOK" = 1 ]; then
   log "triminit 未建出 trim 库，改由脚本直接创建"
-  su -s /bin/sh postgres -c "psql -X -d postgres -c 'CREATE DATABASE trim'" >> $L/triminit.log 2>&1
+  pgsql "psql -X -d postgres -c 'CREATE DATABASE trim'" >> $L/triminit.log 2>&1
   for i in $(seq 1 15); do
     if trimdb_ready; then TRIMDB=1; break; fi
     sleep 1
@@ -206,10 +211,40 @@ fi
 sup trim /usr/trim/bin/trim
 TABLES=0
 for i in $(seq 1 60); do
-  if [ "$(su -s /bin/sh postgres -c "psql -XtA -d trim -c \"SELECT to_regclass('public.mount')\"" 2>/dev/null | tr -d '[:space:]')" = "mount" ]; then TABLES=1; break; fi
+  if [ "$(pgsql "psql -XtA -d trim -c \"SELECT to_regclass('public.mount')\"" 2>/dev/null | tr -d '[:space:]')" = "mount" ]; then TABLES=1; break; fi
   sleep 1
 done
 log "trim tables: $TABLES"
+# Android 的 /storage/emulated/0（映射到 /vol1/1000/手机存储）属组是 media_rw(1023, 2770)，
+# 且其父目录 /storage 是 710 shell:9997。容器管理员 uid=1000 若没有这两个附属组，
+# perm_access.so 的 faccessat-MAGIC 会返回 EACCES，表现为文件管理能列出手机存储，
+# 却无法删除/移至回收站（file.rm errno 4352）。补进 NSS 组库使权限检查与实际存储访问一致。
+python3 - "$AU" >> $L/account.log 2>&1 <<'PYEOF'
+import sys
+u = sys.argv[1]
+for name, gid in (('media_rw', 1023), ('storage', 9997)):
+    for path, fallback in (('/etc/group', '%s:x:%d:%s' % (name, gid, u)),
+                           ('/etc/gshadow', '%s:!::%s' % (name, u))):
+        lines = open(path, encoding='utf-8').read().splitlines() if __import__('os').path.isfile(path) else []
+        found = False
+        out = []
+        for ln in lines:
+            f = ln.split(':')
+            if f and f[0] == name:
+                found = True
+                while len(f) < 4:
+                    f.append('')
+                members = [m for m in f[3].split(',') if m]
+                if u not in members:
+                    members.append(u)
+                f[3] = ','.join(members)
+                ln = ':'.join(f)
+            out.append(ln)
+        if not found:
+            out.append(fallback)
+        open(path, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+print('Android storage groups patched for', u)
+PYEOF
 # 强制 touch /etc/shadow，让 trim 的 refresh_users_thread 通过 stat64 检测到 mtime 变化并重建用户缓存
 touch /etc/shadow /etc/group 2>/dev/null && log "touched /etc/shadow /etc/group for cache refresh"
 
@@ -224,7 +259,7 @@ WHERE NOT EXISTS (SELECT 1 FROM public.user_storage WHERE uid = 1000 AND stor_uu
 SQL
 chmod 644 /tmp/fnpocket-vol.sql
 for i in $(seq 1 10); do
-  su -s /bin/sh postgres -c "psql -X -d trim -f /tmp/fnpocket-vol.sql" >> $L/volume.log 2>&1 && break
+  pgsql "psql -X -d trim -f /tmp/fnpocket-vol.sql" >> $L/volume.log 2>&1 && break
   sleep 1
 done
 rm -f /tmp/fnpocket-vol.sql
@@ -238,7 +273,7 @@ INSERT INTO public.users (uid, email, mobile, disablechangepasswd, permset) VALU
 SQL
   chmod 644 /tmp/fnpocket-user.sql
   for i in $(seq 1 10); do
-    su -s /bin/sh postgres -c "psql -X -d trim -f /tmp/fnpocket-user.sql" >> $L/account.log 2>&1 && break
+    pgsql "psql -X -d trim -f /tmp/fnpocket-user.sql" >> $L/account.log 2>&1 && break
     sleep 1
   done
   rm -f /tmp/fnpocket-user.sql
@@ -258,6 +293,12 @@ for s in sysinfo_service network_service resmon_service usersrv filestor_service
 done
 sleep 3
 for s in accountsrv security_service trim_license trim_sac trim_open_gateway trim_http_cgi uploadsrv backup_service trim_sharelink webdav; do
+  sup $s /usr/trim/bin/$s
+done
+# 下载中心与 Docker 管理器的 CGI 由各自独立进程注册，缺了前端对应页面会一直空转
+sup multiple_downloads /usr/trim/bin/multiple-downloads
+sup dockermgr /usr/trim/bin/dockermgr
+for s in dlcenter trim_file_monitor trashbind finder_service extdev_service smbftpd wsdd2 minidlnad upnp_service avahi_service; do
   sup $s /usr/trim/bin/$s
 done
 # PRoot 下内核 SO_PEERCRED 不是 uid 0，官方 trim_tfa 的 /var/run/tfa_uds.socket

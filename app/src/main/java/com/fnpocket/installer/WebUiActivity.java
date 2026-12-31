@@ -62,6 +62,7 @@ public class WebUiActivity extends Activity {
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT, dp(3)));
         bar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#1D4ED8")));
 
+        WebView.setWebContentsDebuggingEnabled(true);
         web = new WebView(this);
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
@@ -109,6 +110,9 @@ public class WebUiActivity extends Activity {
                 v.postDelayed(() -> {
                     if (url != null && url.contains("/system")) fillWizard(v); else fillAccount(v);
                 }, 4000);
+                applySafeArea(v);
+                v.postDelayed(() -> applySafeArea(v), 1500);
+                v.postDelayed(() -> applySafeArea(v), 4000);
             }
         });
         web.setWebChromeClient(new WebChromeClient() {
@@ -152,6 +156,24 @@ public class WebUiActivity extends Activity {
         frame.addView(fab, flp);
         buildOfflineView();
         setContentView(frame);
+        // 边缘到边缘：状态栏透明，WebView 直接铺到屏幕顶端，
+        // fnOS 壁纸从 y=0 连续延伸，不再出现纯色状态栏与页面之间的硬分界线。
+        {
+            android.view.Window w = getWindow();
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(Color.TRANSPARENT);
+            w.setNavigationBarColor(Color.TRANSPARENT);
+            if (android.os.Build.VERSION.SDK_INT >= 30) {
+                w.setDecorFitsSystemWindows(false);
+            } else {
+                android.view.View decor = w.getDecorView();
+                int flags = decor.getSystemUiVisibility()
+                        | android.view.View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN
+                        | android.view.View.SYSTEM_UI_FLAG_LAYOUT_STABLE;
+                decor.setSystemUiVisibility(flags
+                        & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            }
+        }
 
         String u = getIntent().getStringExtra(EXTRA_URL);
         if (u == null || u.isEmpty()) u = "http://127.0.0.1:5666";
@@ -180,6 +202,67 @@ public class WebUiActivity extends Activity {
                     .show();
         } else {
             web.loadUrl(url);
+        }
+    }
+
+    private int statusBarHeight() {
+        int id = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        return id > 0 ? getResources().getDimensionPixelSize(id) : dp(24);
+    }
+
+    /**
+     * WebView 已铺到状态栏底下，这里把页面内容顶部让出状态栏高度：
+     * 壁纸/背景继续占满整屏，顶部悬浮工具条不会被状态栏图标压住；
+     * 再加一层很淡的渐变遮罩保证白色状态栏图标在浅色壁纸上仍可读。
+     */
+    private void applySafeArea(WebView v) {
+        // CSS 用的是 dp（CSS px），而 status_bar_height 返回物理像素，必须除以 density
+        final int h = Math.round(statusBarHeight() / getResources().getDisplayMetrics().density);
+        String js = "(function(){var h=" + h + ";"
+                + "var st=document.getElementById('fnpocket-safe-style');"
+                + "if(!st){st=document.createElement('style');st.id='fnpocket-safe-style';document.head.appendChild(st);}"
+                + "st.textContent='"
+                + "html{--fnpocket-sb:'+h+'px!important;}"
+                + "body,#app{padding-top:'+h+'px!important;box-sizing:border-box!important;}"
+                + "#root>div>div.absolute.inset-0{top:-'+h+'px!important;height:calc(100% + '+h+'px)!important;}"
+                + "#fnpocket-sb-scrim{position:fixed!important;top:0!important;left:0!important;right:0!important;"
+                + "height:'+h+'px!important;background:linear-gradient(180deg,rgba(0,0,0,.20),rgba(0,0,0,0))!important;"
+                + "pointer-events:none!important;z-index:2147483000!important;}';"
+                + "var sc=document.getElementById('fnpocket-sb-scrim');"
+                + "if(!sc){sc=document.createElement('div');sc.id='fnpocket-sb-scrim';document.body.appendChild(sc);}"
+                + "function fitDoc(doc){if(!doc||!doc.head)return;"
+                + "var rs=doc.getElementById('fnpocket-responsive');"
+                + "if(!rs){rs=doc.createElement('style');rs.id='fnpocket-responsive';doc.head.appendChild(rs);}"
+                + "rs.textContent='"
+                // fnOS 的应用窗口默认写死 1100x640 并定位在 (150,100)，竖屏手机上大部分内容在屏幕外；
+                // 强制缩放到左侧桌面导航右侧的可见区域
+                + ".trim-ui__app-layout--window{left:70px!important;top:78px!important;"
+                + "width:calc(100vw - 74px)!important;height:calc(100vh - 82px)!important;"
+                + "max-width:none!important;max-height:none!important;border-radius:8px!important;}"
+                + ".base-TabPanel-root{min-width:0!important;}"
+                // 通用：系统设置/应用中心/下载等窗口的 220px 竖排菜单收窄，避免把内容挤成竖排字
+                + ".trim-ui__app-layout--body-active .base-TabsList-vertical{width:112px!important;padding:0 4px!important;}"
+                + ".trim-ui__app-layout--body-active .base-Tab-root{font-size:11px!important;white-space:nowrap!important;}"
+                // 文件管理 220px 竖排菜单在窄屏下挤压内容区，收成 44px 图标栏
+                + ".trim-os__app-layout--files-container .base-Tabs-vertical>.flex.flex-col.pt-2{width:44px!important;flex-shrink:0!important;}"
+                + ".trim-os__app-layout--files-container .base-TabsList-vertical{width:44px!important;padding:0 2px!important;}"
+                + ".trim-os__app-layout--files-container .base-Tab-root>div{display:none!important;}"
+                + ".trim-os__app-layout--files-container .base-Tab-root{padding:4px!important;}"
+                // 下载中心等独立 iframe 应用也有 220px 固定侧栏，收窄避免挤出操作按钮
+                + "div[class*=\"w-[220px]\"]{width:108px!important;flex-shrink:0!important;}"
+                + "div[class*=\"w-[220px]\"] *{white-space:nowrap!important;font-size:11px!important;}';"
+                + "}"
+                + "fitDoc(document);"
+                + "function fitFrames(){[].slice.call(document.querySelectorAll('iframe')).forEach(function(f){"
+                + "try{f.addEventListener('load',function(){fitDoc(f.contentDocument);fitFrames();});"
+                + "fitDoc(f.contentDocument);}catch(e){}});}"
+                + "fitFrames();"
+                + "if(!window.__fnpocketFitObserver){window.__fnpocketFitObserver=new MutationObserver(fitFrames);"
+                + "window.__fnpocketFitObserver.observe(document.body,{childList:true,subtree:true});}"
+                + "})();";
+        try {
+            v.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
         }
     }
 
@@ -315,8 +398,20 @@ public class WebUiActivity extends Activity {
         offlineDetail.setText(base);
     }
 
+    /** 离线提示页是白底：状态栏改为同色 + 深色图标，避免白色图标看不见、也避免硬分界 */
+    private void setOfflineStatusBar(boolean on) {
+        android.view.Window w = getWindow();
+        w.setStatusBarColor(on ? Color.WHITE : Color.TRANSPARENT);
+        android.view.View decor = w.getDecorView();
+        int flags = decor.getSystemUiVisibility();
+        flags = on ? (flags | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+                : (flags & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        decor.setSystemUiVisibility(flags);
+    }
+
     private void showOffline() {
         if (offline == null) return;
+        setOfflineStatusBar(true);
         lastErrorAt = android.os.SystemClock.uptimeMillis();
         if (!offlineShown) {
             offlineShown = true;
@@ -330,6 +425,7 @@ public class WebUiActivity extends Activity {
     }
 
     private void hideOffline() {
+        setOfflineStatusBar(false);
         if (offline != null) offline.setVisibility(View.GONE);
         if (offlineShown) {
             offlineShown = false;

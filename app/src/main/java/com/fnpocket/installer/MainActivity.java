@@ -100,6 +100,15 @@ public class MainActivity extends Activity {
         root.setPadding(dp(16), dp(14), dp(16), dp(16));
         page.addView(root);
         setContentView(page);
+        // 状态栏跟随应用主色，避免系统默认的灰色底
+        {
+            android.view.Window w = getWindow();
+            w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
+            w.setStatusBarColor(Color.parseColor("#F4F5F7"));
+            android.view.View decor = w.getDecorView();
+            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
+                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+        }
 
         // 标题
         TextView title = new TextView(this);

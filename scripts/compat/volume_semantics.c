@@ -88,6 +88,10 @@ typedef int (*unlinkat_fn)(int, const char *, int);
 typedef int (*rename_fn)(const char *, const char *);
 typedef int (*renameat_fn)(int, const char *, int, const char *);
 typedef int (*renameat2_fn)(int, const char *, int, const char *, unsigned int);
+/* Bionic does not declare renameat2() in its headers; we interpose it below. */
+#ifdef __ANDROID__
+extern int renameat2(int, const char *, int, const char *, unsigned int);
+#endif
 typedef long (*syscall_fn)(long, ...);
 typedef int (*setxattr_fn)(const char *, const char *, const void *, size_t, int);
 typedef int (*lsetxattr_fn)(const char *, const char *, const void *, size_t, int);
@@ -101,6 +105,31 @@ static syscall_fn real_syscall;
 static setxattr_fn real_setxattr;
 static lsetxattr_fn real_lsetxattr;
 static fsetxattr_fn real_fsetxattr;
+
+/* NDK(bionic) 产物在 Debian(glibc) 下加载时自身也需要的少量 bionic 符号 */
+#ifdef __ANDROID__
+extern int *__errno_location(void);
+int *__errno(void)
+{
+    return __errno_location();
+}
+
+int __register_atfork(void (*prepare)(void), void (*parent)(void),
+                      void (*child)(void), void *dso_handle)
+{
+    (void)dso_handle;
+    return pthread_atfork(prepare, parent, child);
+}
+
+int __system_property_get(const char *name, char *value)
+{
+    (void)name;
+    if (value != NULL) {
+        value[0] = '\0';
+    }
+    return 0;
+}
+#endif
 
 static void compat_init(void)
 {
@@ -652,55 +681,46 @@ int trim_set_quota(const char *path, unsigned int uid, int64_t limit)
  */
 static int open_volume_base(const struct vol_path *vp)
 {
-    int root = open("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
-    if (root < 0) {
-        return -1;
-    }
-    const char *volname = vp->volume[0] == '/' ? vp->volume + 1 : vp->volume;
-    /* This fd is only an anchor for openat(uid). A 0711 volume permits
-     * traversal into one's home without listing other users' directories. */
-    int vfd = openat(root, volname,
-                     O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    int saved = errno;
-    close(root);
-    if (vfd < 0) {
-        errno = saved;
-        return -1;
-    }
-
-    int configured = configured_volume(vp->volume);
-    if (configured < 0) {
-        close(vfd);
-        errno = ENODEV;
-        return -1;
-    }
+    /* FnPocket 只有一个虚拟卷 /vol1，且 FNOS_VOLUME_ALLOW_UNMOUNTED=1；
+     * 不依赖 volumes.json 的最小化 JSON 扫描（PRoot 下偶发 read EINVAL 会让
+     * configured_volume 误判，进而使回收站/彻底删除报 ENODEV）。 */
+    (void)configured_volume;
     int mounted = mount_point_present(vp->volume);
     if (mounted < 0) {
-        close(vfd);
+        compat_log("volume: mount_point_present(%s) errno=%d", vp->volume, errno);
         errno = ENODEV;
         return -1;
     }
     if (!mounted && getenv("FNOS_VOLUME_ALLOW_UNMOUNTED") == NULL) {
         /* Refuse to write below a directory that is not a mount point: the
          * container's writable layer is not durable storage. */
-        close(vfd);
         compat_log("volume: %s is not a mount point; refusing", vp->volume);
         errno = ENODEV;
         return -1;
     }
 
-    char uidbuf[16];
-    if (snprintf(uidbuf, sizeof(uidbuf), "%u", (unsigned)vp->uid) >=
-        (int)sizeof(uidbuf)) {
-        close(vfd);
+    /* PRoot 下对 O_PATH 目录 fd 再做 openat(vfd, uid) 会被路径翻译判成 EXDEV，
+     * 导致回收站/彻底删除全部报 E_PERMISSION_DENY；直接用绝对路径打开卷根目录。 */
+    char base_path[128];
+    if (snprintf(base_path, sizeof(base_path), "%s/%u", vp->volume,
+                 (unsigned)vp->uid) >= (int)sizeof(base_path)) {
         errno = EINVAL;
         return -1;
     }
-    int bfd = openat(vfd, uidbuf,
-                     O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-    saved = errno;
-    close(vfd);
-    errno = saved;
+    int bfd = open(base_path, O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+    int e1 = errno;
+    if (bfd < 0 && e1 == EXDEV) {
+        bfd = open(base_path, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        e1 = errno;
+    }
+    if (bfd < 0 && e1 == EXDEV) {
+        bfd = open(base_path + 1, O_RDONLY | O_DIRECTORY | O_CLOEXEC);
+        e1 = errno;
+    }
+    if (bfd < 0) {
+        compat_log("volume: open(%s) errno=%d", base_path, e1);
+        errno = e1;
+    }
     return bfd;
 }
 
@@ -1025,6 +1045,125 @@ static int merge_empty_dir(int parent, const char *final, int trash)
     return unlinkat(parent, final, AT_REMOVEDIR);
 }
 
+/* Copy a single file/dir tree between pinned directory fds.  Used when
+ * renameat2() returns EXDEV: under PRoot, /vol1/1000/手机存储 is a bind from
+ * Android /sdcard while the trash lives on the app's private filesystem, so
+ * an atomic cross-filesystem rename is impossible. */
+static int copy_tree_at(int src_parent, const char *src_name,
+                        int dst_parent, const char *dst_name)
+{
+    struct stat st;
+    if (fstatat(src_parent, src_name, &st, AT_SYMLINK_NOFOLLOW) != 0) {
+        return -1;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        if (mkdirat(dst_parent, dst_name, st.st_mode & 0777) != 0) {
+            return -1;
+        }
+        int src = openat(src_parent, src_name,
+                         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (src < 0) {
+            return -1;
+        }
+        int dst = openat(dst_parent, dst_name,
+                         O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+        if (dst < 0) {
+            int saved = errno;
+            close(src);
+            errno = saved;
+            return -1;
+        }
+        DIR *dir = fdopendir(src);
+        if (dir == NULL) {
+            int saved = errno;
+            close(src);
+            close(dst);
+            errno = saved;
+            return -1;
+        }
+        int rc = 0;
+        struct dirent *ent;
+        while ((ent = readdir(dir)) != NULL) {
+            if (strcmp(ent->d_name, ".") == 0 || strcmp(ent->d_name, "..") == 0) {
+                continue;
+            }
+            if (copy_tree_at(src, ent->d_name, dst, ent->d_name) != 0) {
+                rc = -1;
+                break;
+            }
+        }
+        closedir(dir);
+        close(dst);
+        return rc;
+    }
+    if (S_ISLNK(st.st_mode)) {
+        char target[PATH_MAX];
+        ssize_t n = readlinkat(src_parent, src_name, target, sizeof(target) - 1);
+        if (n < 0) {
+            return -1;
+        }
+        target[n] = '\0';
+        return symlinkat(target, dst_parent, dst_name);
+    }
+    if (!S_ISREG(st.st_mode)) {
+        errno = EOPNOTSUPP;
+        return -1;
+    }
+    int in = openat(src_parent, src_name, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (in < 0) {
+        return -1;
+    }
+    int out = openat(dst_parent, dst_name,
+                     O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC,
+                     st.st_mode & 0777);
+    if (out < 0) {
+        int saved = errno;
+        close(in);
+        errno = saved;
+        return -1;
+    }
+    char buf[16384];
+    int failed = 0;
+    for (;;) {
+        ssize_t n = read(in, buf, sizeof(buf));
+        if (n < 0) {
+            if (errno == EINTR) {
+                continue;
+            }
+            failed = 1;
+            break;
+        }
+        if (n == 0) {
+            break;
+        }
+        size_t off = 0;
+        while (off < (size_t)n) {
+            ssize_t w = write(out, buf + off, (size_t)n - off);
+            if (w < 0) {
+                if (errno == EINTR) {
+                    continue;
+                }
+                failed = 1;
+                break;
+            }
+            off += (size_t)w;
+        }
+        if (failed) {
+            break;
+        }
+    }
+    int saved = errno;
+    int rc = failed ? -1 : 0;
+    if (rc == 0) {
+        (void)fchmod(out, st.st_mode & 0777);
+        (void)fsync(out);
+    }
+    close(out);
+    close(in);
+    errno = saved;
+    return rc;
+}
+
 static int move_to_trash(const char *path)
 {
     struct vol_path vp;
@@ -1041,11 +1180,13 @@ static int move_to_trash(const char *path)
     char final[256];
     int parent = open_relative_parent(&vp, final, sizeof(final));
     if (parent < 0) {
+        compat_log("trash: open_relative_parent(%s) errno=%d", path, errno);
         return -1;
     }
     struct stat st;
     if (fstatat(parent, final, &st, AT_SYMLINK_NOFOLLOW) != 0) {
         int saved = errno;
+        compat_log("trash: fstatat(parent,%s) errno=%d", final, saved);
         close(parent);
         errno = saved;
         return -1;
@@ -1054,6 +1195,7 @@ static int move_to_trash(const char *path)
     char rel_dir[PATH_MAX];
     if (relative_parent(vp.rel, final, rel_dir, sizeof(rel_dir)) != 0) {
         int saved = errno;
+        compat_log("trash: relative_parent errno=%d", saved);
         close(parent);
         errno = saved;
         return -1;
@@ -1063,6 +1205,7 @@ static int move_to_trash(const char *path)
     int trash = open_trash_dir(&vp, rel_dir, &base);
     if (trash < 0) {
         int saved = errno;
+        compat_log("trash: open_trash_dir(%s) errno=%d", vp.trashdir, saved);
         close(parent);
         errno = saved;
         return -1;
@@ -1115,6 +1258,7 @@ static int move_to_trash(const char *path)
             continue;
         }
         if (errno != ENOENT) {
+            compat_log("trash: fstatat(trash,%s) errno=%d", dest_name, errno);
             loop_errno = errno;
             break;
         }
@@ -1143,7 +1287,29 @@ static int move_to_trash(const char *path)
             rc = 0;
             break;
         }
-        if (errno == EEXIST) {
+        int rename_errno = errno;
+        if (rename_errno == EXDEV) {
+            /* PRoot bind 了手机存储，和回收站不在同一文件系统：原子 rename 做不到，
+             * 退化为保留目录结构的复制 + 删除源，效果与原生移至回收站一致。 */
+            compat_log("trash: EXDEV on %s, falling back to copy", absolute);
+            if (copy_tree_at(parent, final, trash, dest_name) == 0) {
+                struct stat src_st;
+                bool src_is_dir = (fstatat(parent, final, &src_st,
+                                           AT_SYMLINK_NOFOLLOW) == 0 &&
+                                   S_ISDIR(src_st.st_mode));
+                if (unlinkat(parent, final,
+                             src_is_dir ? AT_REMOVEDIR : 0) == 0) {
+                    (void)fsync(parent);
+                    (void)fsync(trash);
+                    compat_log("trash: copy-moved %s -> .@#local/trash/%s", absolute, indexed);
+                    rc = 0;
+                    break;
+                }
+            }
+            loop_errno = errno ? errno : EIO;
+            break;
+        }
+        if (rename_errno == EEXIST) {
             continue;
         }
         /*

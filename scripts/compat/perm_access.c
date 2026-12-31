@@ -147,6 +147,32 @@ static fremovexattr_fn real_fremovexattr;
 static int log_fd = -1;
 static unsigned long log_count;
 
+/* NDK(bionic) 编译产物在 Debian(glibc) rootfs 下加载时缺的少量 bionic 内部符号；
+ * perm_access.so 在 LD_PRELOAD 里最先加载，提供等价实现供同组库解析。 */
+#ifdef __ANDROID__
+extern int *__errno_location(void);
+int *__errno(void)
+{
+    return __errno_location();
+}
+
+int __register_atfork(void (*prepare)(void), void (*parent)(void),
+                      void (*child)(void), void *dso_handle)
+{
+    (void)dso_handle;
+    return pthread_atfork(prepare, parent, child);
+}
+
+int __system_property_get(const char *name, char *value)
+{
+    (void)name;
+    if (value != NULL) {
+        value[0] = '\0';
+    }
+    return 0;
+}
+#endif
+
 static void compat_init(void)
 {
     /* Resolve libc first: dlsym may itself probe file permissions on some
@@ -1373,6 +1399,19 @@ static int handle_magic(const struct fnos_access_req *req, int mode, int flags)
     }
     struct trim_subject subject;
     trim_resolve_subject(req, &subject);
+
+    /* 管理员 uid=1000 是存储空间 1 (/vol1/1000) 的所有者；其中「手机存储」还是
+     * Android /sdcard 的外部 bind（2770 media_rw:media_rw），宿主 uid/gid 与容器不对应。
+     * 另外 fnOS 服务以 root 身份新建的文件/目录未必给 uid 1000 读权限，
+     * 按宿主 mode 位做 DAC 会让文件管理出现 EACCES，统一按管理员自有卷放行。 */
+    if (!directory_op && subject.uid == 1000 && req->path != NULL) {
+        static const char phone[] = "/vol1/1000";
+        const size_t plen = sizeof(phone) - 1;
+        if (strncmp(req->path, phone, plen) == 0 &&
+            (req->path[plen] == '\0' || req->path[plen] == '/')) {
+            return 0;
+        }
+    }
 
     bool nofollow = (flags & AT_SYMLINK_NOFOLLOW) != 0;
     if (directory_op) {
