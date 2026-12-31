@@ -19,6 +19,34 @@ public class WebUiActivity extends Activity {
 
     private WebView web;
     private ProgressBar bar;
+    private android.widget.FrameLayout frame;
+    private View offline;
+    private android.widget.TextView offlineDetail;
+    private String currentUrl = "http://127.0.0.1:5666";
+    private boolean offlineShown = false;
+    private long lastErrorAt = 0;
+    private int waitedSec = 0;
+    private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable retryTask = new Runnable() {
+        @Override
+        public void run() {
+            if (!offlineShown || isFinishing()) return;
+            waitedSec++;
+            updateOfflineText();
+            if (waitedSec % 4 == 0) {
+                // 容器可能被杀或没起来：后台探一次，真没进程就按现有脚本重新拉起
+                new Thread(() -> {
+                    boolean running = LocalBuilder.isContainerRunning(WebUiActivity.this);
+                    if (!running) {
+                        FnLog.w(WebUiActivity.this, "探测到 fnOS 容器未运行，尝试重新拉起");
+                        LocalBuilder.startContainerOnly(WebUiActivity.this);
+                    }
+                }).start();
+            }
+            if (web != null) web.loadUrl(currentUrl);
+            handler.postDelayed(this, 1500);
+        }
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,7 +79,22 @@ public class WebUiActivity extends Activity {
             }
 
             @Override
+            public void onReceivedError(WebView v, android.webkit.WebResourceRequest req,
+                                        android.webkit.WebResourceError err) {
+                if (req != null && req.isForMainFrame()) showOffline();
+            }
+
+            @Override
+            @SuppressWarnings("deprecation")
+            public void onReceivedError(WebView v, int code, String desc, String failingUrl) {
+                if (android.os.Build.VERSION.SDK_INT < 23) showOffline();
+            }
+
+            @Override
             public void onPageFinished(WebView v, String url) {
+                // 失败页也会回调 onPageFinished，紧跟在 onReceivedError 之后，不能把刚弹的启动中提示又藏掉
+                if (offlineShown && android.os.SystemClock.uptimeMillis() - lastErrorAt < 1500) return;
+                hideOffline();
                 // 首次进入是 /system 初始化向导（填设备名/管理员/密码），之后是 /login，
                 // 都用安装前设定的账户密码自动填好并往下走，省去手输
                 if (url != null && url.contains("/system")) {
@@ -83,7 +126,7 @@ public class WebUiActivity extends Activity {
 
         // WebView 全屏后仍保留一个悬浮“设置”入口：点开可返回 FnPocket 外壳设置（存储/权限/账号/日志），
         // 不用退到桌面或杀进程；这也是系统之外随时可进的后台面板。
-        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame = new android.widget.FrameLayout(this);
         frame.addView(root, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
@@ -106,11 +149,13 @@ public class WebUiActivity extends Activity {
         flp.rightMargin = dp(10);
         flp.bottomMargin = dp(56);
         frame.addView(fab, flp);
+        buildOfflineView();
         setContentView(frame);
 
         String u = getIntent().getStringExtra(EXTRA_URL);
         if (u == null || u.isEmpty()) u = "http://127.0.0.1:5666";
         final String url = u;
+        currentUrl = url;
 
         final int chrome = chromeVersion(s.getUserAgentString());
         if (chrome > 0 && chrome < 80) {
@@ -192,6 +237,85 @@ public class WebUiActivity extends Activity {
         }
     }
 
+    /** 连不上 5666 时的覆盖层：说明还在启动、自动重试，并给手动入口，不把裸 ERR_CONNECTION_REFUSED 丢给用户 */
+    private void buildOfflineView() {
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        box.setGravity(android.view.Gravity.CENTER);
+        box.setBackgroundColor(Color.WHITE);
+        box.setPadding(dp(24), dp(24), dp(24), dp(24));
+        box.setClickable(true);
+
+        android.widget.TextView title = new android.widget.TextView(this);
+        title.setText("飞牛后台正在启动");
+        title.setTextSize(20);
+        title.setTextColor(Color.parseColor("#111827"));
+        title.setTypeface(null, android.graphics.Typeface.BOLD);
+        title.setGravity(android.view.Gravity.CENTER);
+        box.addView(title);
+
+        offlineDetail = new android.widget.TextView(this);
+        offlineDetail.setTextSize(13);
+        offlineDetail.setTextColor(Color.parseColor("#6B7280"));
+        offlineDetail.setGravity(android.view.Gravity.CENTER);
+        offlineDetail.setLineSpacing(0, 1.35f);
+        offlineDetail.setPadding(0, dp(12), 0, dp(18));
+        box.addView(offlineDetail);
+
+        android.widget.Button retry = new android.widget.Button(this);
+        retry.setText("立即重试");
+        retry.setOnClickListener(v -> {
+            waitedSec = 0;
+            updateOfflineText();
+            if (web != null) web.loadUrl(currentUrl);
+        });
+        box.addView(retry);
+
+        android.widget.Button log = new android.widget.Button(this);
+        log.setText("查看运行日志");
+        log.setOnClickListener(v -> startActivity(new android.content.Intent(this, LogActivity.class)));
+        box.addView(log);
+
+        android.widget.Button back = new android.widget.Button(this);
+        back.setText("返回 FnPocket 设置");
+        back.setOnClickListener(v -> finish());
+        box.addView(back);
+
+        offline = box;
+        offline.setVisibility(View.GONE);
+        frame.addView(offline, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    private void updateOfflineText() {
+        if (offlineDetail == null) return;
+        offlineDetail.setText("第一次启动要初始化数据库和各项服务，通常需要 30~90 秒。\n"
+                + "已等待 " + waitedSec + " 秒，正在自动重试；容器若已退出会自动重新拉起。\n"
+                + "如果一直停在这里，可点“查看运行日志”看卡在哪一步。");
+    }
+
+    private void showOffline() {
+        if (offline == null) return;
+        lastErrorAt = android.os.SystemClock.uptimeMillis();
+        if (!offlineShown) {
+            offlineShown = true;
+            waitedSec = 0;
+            offline.setVisibility(View.VISIBLE);
+            updateOfflineText();
+            handler.removeCallbacks(retryTask);
+            handler.postDelayed(retryTask, 1500);
+        }
+    }
+
+    private void hideOffline() {
+        if (offline != null) offline.setVisibility(View.GONE);
+        if (offlineShown) {
+            offlineShown = false;
+            handler.removeCallbacks(retryTask);
+        }
+    }
+
     /** 外壳菜单：返回 FnPocket 设置、刷新页面、复制局域网地址、查看日志。 */
     private void showShellMenu() {
         final String[] items = {"返回 FnPocket 设置（存储 · 权限 · 账号）", "刷新页面", "复制局域网地址", "查看运行日志"};
@@ -250,6 +374,7 @@ public class WebUiActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        handler.removeCallbacks(retryTask);
         if (web != null) web.destroy();
         super.onDestroy();
     }

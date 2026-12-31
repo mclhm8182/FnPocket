@@ -460,6 +460,68 @@ final class LocalBuilder {
         return "已启动，打开 http://" + d.localIp + ":" + m.webuiPort + " 进入飞牛后台。";
     }
 
+    /** 只按已写好的启动脚本把容器拉起来（不重新检测、不重新部署），供 WebUI 连不上时自愈 */
+    static boolean startContainerOnly(Context ctx) {
+        File script = startScript(ctx);
+        if (!script.isFile()) return false;
+        try {
+            syncDns(ctx);
+            Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
+            if (!r.ok()) {
+                FnLog.e(ctx, "重启容器失败：" + r.output);
+                return false;
+            }
+            FnService.start(ctx);
+            FnLog.i(ctx, "已重新拉起 fnOS 容器：" + r.output.trim());
+            return true;
+        } catch (Exception e) {
+            FnLog.e(ctx, "重启容器异常：" + e);
+            return false;
+        }
+    }
+
+    /** 遍历 /proc 看本应用进程组里还有没有带 rootfs 参数在跑的 proot（主栈或 PostgreSQL 任一存活即算在跑） */
+    static boolean isContainerRunning(Context ctx) {
+        final String root = rootfsDir(ctx).getAbsolutePath();
+        File proc = new File("/proc");
+        File[] pids = proc.listFiles();
+        if (pids == null) return false;
+        for (File p : pids) {
+            if (!p.getName().matches("[0-9]+")) continue;
+            try (InputStream in = new java.io.FileInputStream(new File(p, "cmdline"))) {
+                byte[] buf = new byte[4096];
+                int n = in.read(buf);
+                if (n <= 0) continue;
+                String cmd = new String(buf, 0, n, "UTF-8").replace('\0', ' ');
+                if (cmd.contains(root) && cmd.contains("proot")) return true;
+            } catch (Exception ignored) {
+            }
+        }
+        return false;
+    }
+
+    /** 等待容器内 WebUI（对外 5666 的 fnos_bridge）开始接受连接；返回是否在超时前就绪 */
+    static boolean waitWebUiReady(int port, int timeoutMs, Progress progress) {
+        long start = System.currentTimeMillis();
+        int waited = 0;
+        while (System.currentTimeMillis() - start < timeoutMs) {
+            try (java.net.Socket sock = new java.net.Socket()) {
+                sock.connect(new java.net.InetSocketAddress("127.0.0.1", port), 800);
+                return true;
+            } catch (Exception ignored) {
+            }
+            waited = (int) ((System.currentTimeMillis() - start) / 1000);
+            if (progress != null) progress.onStep(5, "等待飞牛后台服务启动 · 已等待 " + waited + " 秒");
+            try {
+                Thread.sleep(1500);
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                return false;
+            }
+        }
+        return false;
+    }
+
     static boolean isBuilt(Context ctx) {
         return rootfsDir(ctx).isDirectory() && startScript(ctx).isFile();
     }

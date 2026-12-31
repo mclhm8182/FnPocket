@@ -966,6 +966,12 @@ public class MainActivity extends Activity {
                             progress.setProgress(Math.max(0, Math.min(100, index * 20)));
                         }));
                 FnLog.i(this, result);
+                // 容器里 postgres/trims/nginx 逐个起来要几十秒，先把页面打开会只看到“连接被拒绝”，
+                // 这里等 5666 真正监听上（最多 3 分钟）再进 WebUI；等不到也照样放行，WebUI 里会继续自动重试。
+                final Manifest readyM = active;
+                boolean ready = LocalBuilder.waitWebUiReady(readyM.webuiPort, 180000,
+                        (index, text) -> ui.post(() -> setStatus(text, BLUE)));
+                FnLog.i(this, ready ? "飞牛后台 5666 已就绪" : "等待飞牛后台超时，转入自动重试");
                 ui.post(() -> {
                     busy = false;
                     done = true;

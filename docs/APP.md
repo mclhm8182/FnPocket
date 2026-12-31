@@ -1,6 +1,6 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.5.2.apk`（约 695 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥、PRoot 运行时与 Java 解包器）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.5.3.apk`（约 695 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥、PRoot 运行时与 Java 解包器）。
 
 ## 使用流程
 
@@ -77,6 +77,7 @@
 - **下载预计时间（v0.5.0）**：`MainActivity.estimateEta()` 按 1 秒窗口对速度做 0.7/0.3 滑动平均，状态栏显示「正在下载 fnOS · 45%　893 / 1949 MiB　剩余约 21 分 30 秒」，完成后显示「已完成」。
 - **自适应图标（v0.5.0）**：`res/mipmap-anydpi-v26/ic_launcher.xml`（background `@color/ic_launcher_background` + foreground `@mipmap/ic_launcher_foreground`），前景按 108 dp 画布、图形高约 47 dp 居中，安全区外留足裁切余量；清单增加 `android:roundIcon`。
 - **真机解包修复（v0.5.1）**：Android 自带的 `/system/bin/tar`（toybox）会拒绝创建指向 rootfs 外部的符号链接（Debian rootfs 中 `/usr/bin/awk -> /etc/alternatives/awk`、`/lib/systemd/systemd` 等成百上千条），并把包内硬链接报 `Permission denied`，真机解包直接失败。改为自带 `TarExtractor`：gzip 仍由系统 `gzip -dc` 原生解压，tar 头由 Java 解析，支持目录/普通文件/绝对与相对符号链接/硬链接（失败回退为复制）/GNU 长文件名/PAX 扩展头，并按包头恢复权限位（含可执行位）；首次解包或检测到旧版本残留时先用 NIO 不跟随符号链接地清空 rootfs，成功后写 `.fnpocket-rootfs-ok` 标记，重装时保留已解包内容直接覆盖部署。已在桌面 JVM 与 Android 模拟器（dalvikvm）上验证绝对链接、硬链接、长文件名、中文文件名与 750 权限恢复。
+- **连不上 5666 的自愈与等待（v0.5.3）**：真机点完安装后立即打开 WebUI 常看到 `ERR_CONNECTION_REFUSED`，原因一是容器里 postgres/trims/nginx/fnos_bridge 依次起来要几十秒，二是 MIUI 等系统可能把后台进程回收。v0.5.3 在安装完成、打开 WebUI 前先轮询 `127.0.0.1:5666` 直到能连上（最多 180 秒，状态栏显示“等待飞牛后台服务启动 · 已等待 N 秒”）；WebUI 里若仍连不上，不再把裸错误页给用户，而是盖一层“飞牛后台正在启动”提示，每 1.5 秒自动重试、记录已等待秒数，并每 6 秒遍历 `/proc` 看带 rootfs 参数的 proot 是否还活着，发现容器已退出就按现有 `start-fnos.sh` 自动重新拉起；同时提供“立即重试 / 查看运行日志 / 返回 FnPocket 设置”。
 - **空间复用与残留清理（v0.5.2）**：v0.4.x 把系统包下在私有目录 `files/fnos/cache/fnos-rootfs.bin`，v0.5.x 优先用公共 `Download/FnPocket/fnos-rootfs.bin` 并仍回退检查旧私有缓存，所以覆盖安装 v0.5.2 能直接复用 v0.4.1 下好的包（校验大小与 MD5 后跳过下载）。旧版 toybox tar 失败留下的半截 rootfs 没有 `.fnpocket-rootfs-ok` 标记，启动自检时自动删除并记录释放的空间，不再白占几 GiB。可用存储判定拆成两层：物理必需 =（仍需下载的镜像 2 GiB，可复用则为 0）+ 解压约 6 GiB，不足判 `✕`；加上所选配额后是推荐值（默认 8 GB → 16 GiB），只作 `!` 提醒，因为配额是卷的可用上限、不预占磁盘，装完空间不满只会限制卷写满，不该阻断安装；存储卡片脚注会显示“已检测到之前下载的系统包（x GiB），安装时直接复用”。
 - **设备检查逐项写清要求（v0.5.1）**：每条检查拆成标题 + `要求：…` + `当前：…`，左侧和右侧分别用绿色 `✓ 通过` / 琥珀色 `! 提醒（不影响安装）` / 红色 `✕ 不通过` 标出；只有 `✕` 项（非 arm64、Android < 8.0、内存 < 3 GiB、可用存储不足）会禁用安装按钮。各条要求：处理器架构 `arm64-v8a`；Android 版本 `Android 8.0 及以上（API ≥ 26）`；Linux 内核 `主版本 ≥ 4`（建议项）；运行内存 `最低 3 GiB（建议 4 GiB 以上）`；可用存储 `最低 (2 GiB 镜像 + 6 GiB 解压 + 所选预留配额) GiB`；电量与充电 `充电中或电量 ≥ 50%`（建议项）；运行环境 `免 Root 即可运行（Root / Shizuku 为可选增强）`。
 - **存储空间滑块刻度对齐（v0.5.1）**：原来刻度文字用 4 个等宽 TextView 居中，滑块停靠位置按 `paddingLeft + (width - 2*padding) * progress / max` 绘制，两者坐标系不同导致「8 GB 文字在滑块右边」。现改为 `TickLabelsView` 用与 `SeekBar` 完全相同的公式和左右边距（16 dp）绘制刻度，并在模拟器上逐像素核对：8 GB 时滑块中心与文字中心同为 x=400，16 GB 时分别为 x=679 / x=680.5（1080 px 截图）。
