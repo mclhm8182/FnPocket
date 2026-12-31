@@ -17,11 +17,15 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import java.util.ArrayList;
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
+import java.io.OutputStream;
 import java.util.List;
 
-/** 向导式一键安装：自检 → 自动下载官方 fnOS → 本地构建 → 启动后台 */
+/** 向导式一键安装：自检 → 自动下载官方 fnOS → PRoot 用户态构建 → 启动后台 */
 public class MainActivity extends Activity {
+    private static final int REQ_LOCAL = 1001;
     private static final String[] STEPS = {
             "检查系统镜像", "下载 fnOS", "校验完整性", "解包部署", "适配 Android", "启动后台"
     };
@@ -32,10 +36,12 @@ public class MainActivity extends Activity {
     private TextView checkView;
     private TextView stepView;
     private Button btnMain;
+    private Button btnLocal;
     private Button btnOpen;
     private TextView logView;
     private DeviceInfo device;
     private Manifest manifest;
+    private Uri localUri;
     private boolean busy = false;
     private boolean done = false;
 
@@ -93,6 +99,12 @@ public class MainActivity extends Activity {
         btnMain.setEnabled(false);
         root.addView(btnMain, lp(0, 0, 0));
 
+        btnLocal = new Button(this);
+        btnLocal.setText("导入本地系统包");
+        btnLocal.setTextSize(14);
+        btnLocal.setEnabled(false);
+        root.addView(btnLocal, lp(0, 0, 0));
+
         btnOpen = new Button(this);
         btnOpen.setText("打开飞牛后台");
         btnOpen.setTextSize(15);
@@ -100,7 +112,7 @@ public class MainActivity extends Activity {
         root.addView(btnOpen, lp(0, 0, 0));
 
         TextView note = new TextView(this);
-        note.setText("免刷机 · 免 Root · 系统从飞牛官方源自动获取 · 卸载即清理");
+        note.setText("免刷机 · 免 Root · PRoot 用户态运行 · 系统从飞牛官方源自动获取");
         note.setTextSize(12);
         note.setTextColor(Color.parseColor("#6B7280"));
         note.setGravity(Gravity.CENTER);
@@ -119,7 +131,8 @@ public class MainActivity extends Activity {
 
         setContentView(root);
 
-        btnMain.setOnClickListener(v -> startInstall());
+        btnMain.setOnClickListener(v -> startInstall(null));
+        btnLocal.setOnClickListener(v -> pickLocalPackage());
         btnOpen.setOnClickListener(v -> openWebUi());
         statusView.setOnClickListener(v -> configureSource());
 
@@ -159,9 +172,11 @@ public class MainActivity extends Activity {
                 if (d.isEligibleDevice()) {
                     setStatus("设备已就绪，点下方按钮开始安装", Color.parseColor("#15803D"));
                     btnMain.setEnabled(!busy);
+                    btnLocal.setEnabled(!busy);
                 } else {
                     setStatus("这台设备暂不支持，详见检查结果", Color.parseColor("#B91C1C"));
                     btnMain.setEnabled(false);
+                    btnLocal.setEnabled(false);
                 }
             });
         }).start();
@@ -180,6 +195,7 @@ public class MainActivity extends Activity {
         if (done) {
             setStatus("fnOS 已安装，可直接打开后台", Color.parseColor("#15803D"));
             btnMain.setEnabled(!busy);
+            btnLocal.setEnabled(!busy);
         }
         stepView.setText("");
     }
@@ -194,23 +210,50 @@ public class MainActivity extends Activity {
         stepView.setText(sb.toString());
     }
 
-    private void startInstall() {
+    private void pickLocalPackage() {
+        Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT);
+        intent.addCategory(Intent.CATEGORY_OPENABLE);
+        intent.setType("*/*");
+        try {
+            startActivityForResult(intent, REQ_LOCAL);
+        } catch (Exception e) {
+            Toast.makeText(this, "无法打开文件选择器", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_LOCAL && resultCode == RESULT_OK && data != null && data.getData() != null) {
+            localUri = data.getData();
+            startInstall(localUri);
+        }
+    }
+
+    private void startInstall(Uri local) {
         if (device == null || !device.isEligibleDevice() || busy) return;
         busy = true;
         btnMain.setEnabled(false);
+        btnLocal.setEnabled(false);
         btnOpen.setEnabled(false);
         logView.setText("");
         Manifest m = resolveManifest(manifest);
         manifest = m;
         final DeviceInfo d = device;
         final Manifest active = m;
+        final Uri source = local;
         new Thread(() -> {
             try {
                 ui.post(() -> {
                     setStatus("正在准备 fnOS " + active.fnosVersion + "...", Color.parseColor("#1D4ED8"));
                     renderSteps(0, "");
                 });
-                String result = LocalBuilder.build(this, d, active,
+                File localFile = null;
+                if (source != null) {
+                    localFile = copyLocal(source);
+                }
+                final File pkg = localFile;
+                String result = LocalBuilder.build(this, d, active, pkg,
                         (name, downloaded, total) -> ui.post(() -> {
                             int pct = total > 0 ? (int) (downloaded * 100 / total) : 0;
                             setStatus("正在下载 fnOS · " + pct + "%", Color.parseColor("#1D4ED8"));
@@ -227,6 +270,7 @@ public class MainActivity extends Activity {
                     done = true;
                     btnMain.setText("重新安装 fnOS");
                     btnMain.setEnabled(true);
+                    btnLocal.setEnabled(true);
                     btnOpen.setEnabled(true);
                 });
             } catch (Exception e) {
@@ -234,12 +278,35 @@ public class MainActivity extends Activity {
                     appendLog("安装未完成：" + e.getMessage() + "\n");
                     setStatus("安装未完成，可点重试", Color.parseColor("#B91C1C"));
                     btnMain.setEnabled(true);
+                    btnLocal.setEnabled(true);
                     btnOpen.setEnabled(LocalBuilder.isBuilt(this));
                 });
             } finally {
                 busy = false;
             }
         }).start();
+    }
+
+    private File copyLocal(Uri uri) throws Exception {
+        File dir = new File(getFilesDir(), "fnos/cache");
+        dir.mkdirs();
+        File out = new File(dir, "local-rootfs.tgz");
+        try (InputStream in = getContentResolver().openInputStream(uri);
+             OutputStream os = new FileOutputStream(out, false)) {
+            byte[] buf = new byte[65536];
+            int n;
+            long total = 0;
+            while ((n = in.read(buf)) > 0) {
+                os.write(buf, 0, n);
+                total += n;
+                if (total % (8 * 1024 * 1024) < 65536) {
+                    final long copied = total;
+                    ui.post(() -> setStatus("正在导入本地系统包 · " + copied / (1024 * 1024) + " MiB",
+                            Color.parseColor("#1D4ED8")));
+                }
+            }
+        }
+        return out;
     }
 
     private Manifest resolveManifest(Manifest base) {

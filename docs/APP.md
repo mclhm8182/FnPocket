@@ -1,12 +1,13 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方依赖，Release 包约 50 KB，签名 APK 为 `releases/FnPocket-v0.1.0.apk`。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.1.1.apk`（约 228 KB）。
 
 ## 使用流程
 
 1. 打开即自检：arm64-v8a、Android 版本、Linux 内核、内存、可用存储、电量、运行环境。
 2. 点「一键安装 fnOS」后自动执行六步：检查镜像 → 下载 fnOS → 校验完整性 → 解包部署 → 适配 Android → 启动后台。
-3. 完成后点「打开飞牛后台」，进入 `http://<手机IP>:8000`（fnOS 官方 nginx 监听 8000，80 会跳转 8000）。
+3. 也可点「导入本地系统包」，从手机文件管理器选已下载的官方 `TRIMFS.TGZ`，跳过下载、校验 MD5 后直接部署。
+4. 完成后点「打开飞牛后台」，进入 `http://<手机IP>:8000`（fnOS 官方 nginx 监听 8000，80 会跳转 8000）。
 
 ## 下载机制
 
@@ -17,7 +18,9 @@
 
 ## 启动机制
 
-`files/fnos/start-fnos.sh` 挂载 `/proc`、`/sys`、`/dev`、`/dev/pts`、`/sdcard` 后执行 chroot，依次拉起 `/usr/trim/bin/triminit`、`/usr/trim/bin/system_startup.sh` 与 `/usr/trim/nginx/sbin/nginx`。这一步需要 Shizuku 或 Root 授权；未授权时系统仍会完成下载与解包，App 会提示先授权再点「启动后台」。
+`assets/proot/` 内置从 Termux 官方源提取的 `proot 5.1.107.107`（arm64）及其依赖，首次启动时释放到应用私有目录。启动脚本设置 `LD_LIBRARY_PATH`、`PROOT_LOADER` 等环境变量后，以 `proot -0 -r <rootfs>` 绑定 `/proc`、`/sys`、`/dev`、`/sdcard`、`/storage` 并覆盖 nginx 配置，依次拉起 `/usr/trim/bin/triminit`、`/usr/trim/bin/trim`、`/usr/trim/bin/system_startup.sh` 与 `/usr/trim/nginx/sbin/nginx`。
+
+`adaptNginx()` 会过滤掉原配置里的 `80 / 443 / 8001` 监听与证书指令，只保留 `0.0.0.0:8000`，使普通 App 进程无需特权端口即可提供 WebUI。全程以 App 自身 UID 运行，不需要 Root、Shizuku 或解锁 Bootloader。
 
 ## 构建与测试
 
