@@ -1,0 +1,60 @@
+plugins {
+    id 'com.android.application'
+}
+
+android {
+    namespace 'com.fnpocket.installer'
+    compileSdk 34
+
+    defaultConfig {
+        applicationId 'com.fnpocket.installer'
+        minSdk 21
+        targetSdk 34
+        versionCode 1
+        versionName '0.1.0-bringup'
+    }
+
+    def releaseStore = rootProject.file('fnpocket-release.jks')
+    signingConfigs {
+        release {
+            if (releaseStore.exists()) {
+                storeFile releaseStore
+                storePassword System.getenv('FNPOCKET_STORE_PASSWORD') ?: 'fnpocket-release'
+                keyAlias 'fnpocket'
+                keyPassword System.getenv('FNPOCKET_KEY_PASSWORD') ?: 'fnpocket-release'
+            }
+        }
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled false
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (releaseStore.exists()) {
+                signingConfig signingConfigs.release
+            }
+        }
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_1_8
+        targetCompatibility JavaVersion.VERSION_1_8
+    }
+
+    testOptions {
+        unitTests.returnDefaultValues = true
+    }
+
+    buildFeatures {
+        aidl false
+        buildConfig true
+        renderScript false
+        resValues false
+        shaders false
+        viewBinding false
+    }
+}
+
+dependencies {
+    testImplementation 'junit:junit:4.13.2'
+}

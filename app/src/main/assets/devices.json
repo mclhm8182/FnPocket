@@ -1,0 +1,41 @@
+{
+  "schema": 1,
+  "devices": [
+    {
+      "codename": "whyred",
+      "name": "Redmi Note 5 / Note 5 Pro",
+      "architecture": "aarch64",
+      "partition_scheme": "A-only",
+      "boot_partition": "boot",
+      "status": "primary-bringup",
+      "tier": 1,
+      "min_ram_gb": 2,
+      "recommended_ram_gb": 4,
+      "min_storage_gb": 32,
+      "recommended_storage_gb": 64,
+      "fnos_root_min_gib": 12,
+      "fnos_root_recommended_gib": 20,
+      "partition_note": "无现成空闲分区，需在 TWRP 中缩容 /data 或 cust 后新建 fnos_root (ext4) 与 fnos_vol",
+      "package_url": "",
+      "known_gaps": ["基带通话/短信/移动数据", "相机", "音频", "USB OTG", "GPS"]
+    },
+    {
+      "codename": "alioth",
+      "name": "Redmi K40 / K40 5G / POCO F3 / Mi 11X",
+      "architecture": "aarch64",
+      "partition_scheme": "A/B",
+      "boot_partition": "boot_a",
+      "status": "upstream-reference",
+      "tier": 1,
+      "min_ram_gb": 2,
+      "recommended_ram_gb": 6,
+      "min_storage_gb": 32,
+      "recommended_storage_gb": 64,
+      "fnos_root_min_gib": 12,
+      "fnos_root_recommended_gib": 24,
+      "partition_note": "需在 TWRP 中新建 fnos_root (ext4, 建议 24GiB) 与 fnos_vol 分区",
+      "package_url": "",
+      "known_gaps": []
+    }
+  ]
+}

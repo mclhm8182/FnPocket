@@ -32,6 +32,12 @@ QEMU 全系统模拟在 ARM 手机上跑完整 Linux，调不到手机 GPU，纯
 
 准入硬门槛：arm64-v8a 架构、Bootloader 可解锁、有主线或近主线 aarch64 内核、内存 ≥ 2GB（建议 ≥ 4GB）、闪存 ≥ 32GB（建议 ≥ 64GB）、能拆出 ≥ 12GiB 的 `fnos_root`。不满足的机型（32 位 ARM、BL 锁死、内核停更、内存过小）会被检测脚本直接拦下，不会尝试刷入。详见 [机型适配指南](docs/DEVICE_PORTING.md) 与 [适配路线图](docs/ROADMAP.md)。
 
+## 安卓端一键安装器 App
+
+`app/` 已经实现并编译出可安装的 APK（最低 **Android 5.0 / API 21**，无第三方依赖）：打开后自动做只读设备检测与准入判定，选择刷机包后校验 SHA256、安全解包，root 环境下先备份 boot 再写入 rootfs 与 boot；无 root 时导出 TWRP 脚本供 Recovery 执行。详见 [App 说明](docs/APP.md)。
+
+需要说清的是：**APK 是安装器，不是装好系统的成品包**。whyred 的内核与飞牛 ARM rootfs 组合还在 bring-up，符合规范的刷机包尚未发布；在包出来之前，APK 可以先用测试包验证整条检测、校验与写入流程。
+
 ## 目标使用流程
 
 1. 手机准备：解锁 Bootloader，进入 TWRP，按机型配置创建 `fnos_root`（ext4）与 `fnos_vol` 分区。
