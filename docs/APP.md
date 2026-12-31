@@ -1,6 +1,6 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.3.0.apk`（约 468 KB，含兼容层、服务守护与假 NetworkManager 所需的小文件）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.3.1.apk`（约 468 KB，含兼容层、服务守护与假 NetworkManager 所需的小文件）。
 
 ## 使用流程
 
@@ -43,6 +43,7 @@
 
 - **打通登录进桌面**：PRoot 兼容层 + 独立 PostgreSQL + 服务守护 + 系统 D-Bus（hostnamed/timedated）+ 假 NetworkManager，首页 200、`admin` + 装前密码可登录进 fnOS 桌面，系统设置里的设备信息、网络设置、硬件和电源、资源管理都能正常打开（截图见 README）。
 - **首次初始化向导自动化**：全新 rootfs 首次访问是 `/system` 向导而非 `/login`。`WebUiActivity.fillWizard()` 识别 `/system` 页面，按「设备名称 → 管理员 → 密码 → 勾协议」填好后自动点「开始 NAS 之旅」「进入 fnOS」，管理员账户改由向导创建（不再预先 `useradd`，否则向导报用户名已存在）。
+- **DNS 随手机网络同步**：`LocalBuilder.syncDns()` 在容器启动、打开后台时，用 `ConnectivityManager` 读手机当前活动网络的 DNS，写进 rootfs `/etc/resolv.conf`。PRoot 与手机共用内核网络栈，路由和网卡都是真实的；不写 DNS 的话容器里只能按 IP 访问、域名解析会失败（已实测：绑上手机 DNS 后 `curl www.baidu.com` 返回 200）。
 - **移除预建用户**：`applyAdminAccount()` 删除，`LocalBuilder.deployRuntime()` 改为部署上述四个小部件，并修正 postgres 数据目录与 SSL 私钥权限（`chmod 600`）。
 
 ## v0.2.0 新增

@@ -24,6 +24,8 @@ public class WebUiActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("飞牛 fnOS");
+        // 网络切换后重新把手机当前 DNS 写进容器，保证域名解析跟着走
+        LocalBuilder.syncDns(this);
 
         bar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         bar.setMax(100);

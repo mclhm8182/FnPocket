@@ -6,7 +6,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 打开之后是什么体验
 
-1. 安装 `FnPocket-v0.3.0.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储），折叠成一行结果，点开看明细。
+1. 安装 `FnPocket-v0.3.1.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储），折叠成一行结果，点开看明细。
 2. 在「飞牛账户」填用户名（默认 `admin`）和密码，密码默认已随机生成 12 位；首次进入会先过 fnOS 初始化向导（设备名、管理员、密码、协议），这些都由 App 按预设自动填好并提交，之后落到登录页自动填入。
 3. 在「运行权限」把三项点成绿色：通知权限、后台保活（前台服务 + 唤醒锁）、电池优化不限制，锁屏后容器不掉线。
 4. 点「一键安装 fnOS」：检查镜像 → 下载 → 校验 → 解包 → 适配 Android → 拉起 PRoot 容器，完成后自动打开内嵌 WebView 进入后台；也可「导入本地系统包」。同一局域网的其他设备访问 `http://<手机IP>:5666`。
@@ -71,7 +71,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 FnPocket/
 ├── app/                  # 安卓端向导式一键安装器（Gradle，无第三方依赖）
 │   └── src/main/assets/  # manifest.json、devices.json、fnpocket/（兼容层、服务守护、假 NM）
-├── releases/             # 签名 APK：FnPocket-v0.3.0.apk
+├── releases/             # 签名 APK：FnPocket-v0.3.1.apk
 ├── scripts/              # 可选高级路径：原生分区刷入与设备检测
 ├── devices/              # 机型配置（whyred / alioth）
 ├── docs/                 # App 说明、适配指南、路线图、图标候选

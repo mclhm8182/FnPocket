@@ -1,6 +1,9 @@
 package com.fnpocket.installer;
 
 import android.content.Context;
+import android.net.ConnectivityManager;
+import android.net.LinkProperties;
+import android.net.Network;
 
 import java.io.File;
 import java.io.FileOutputStream;
@@ -8,6 +11,7 @@ import java.io.FileWriter;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.net.HttpURLConnection;
+import java.net.InetAddress;
 import java.net.URL;
 import java.util.ArrayList;
 import java.util.List;
@@ -235,9 +239,35 @@ final class LocalBuilder {
         f.setExecutable(true);
     }
 
+    /**
+     * 容器和手机共用同一个内核网络栈，WiFi/蜂窝的路由天然直通；
+     * 但域名解析读的是 rootfs 里的 /etc/resolv.conf，Android 的 DNS 由系统托管不落文件，
+     * 所以启动前把手机当前活动网络的 DNS 写进去，容器里才能解析域名。
+     */
+    static void syncDns(Context ctx) {
+        try {
+            ConnectivityManager cm = (ConnectivityManager) ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            Network n = cm == null ? null : cm.getActiveNetwork();
+            LinkProperties lp = n == null ? null : cm.getLinkProperties(n);
+            if (lp == null) return;
+            StringBuilder sb = new StringBuilder();
+            for (InetAddress a : lp.getDnsServers()) {
+                String h = a == null ? null : a.getHostAddress();
+                if (h == null || h.indexOf(':') >= 0) continue;
+                sb.append("nameserver ").append(h).append('\n');
+            }
+            if (sb.length() == 0) return;
+            writeText(new File(rootfsDir(ctx), "etc/resolv.conf"), sb.toString());
+            FnLog.i(ctx, "已同步手机网络 DNS：" + sb.toString().trim().replace("\n", ", "));
+        } catch (Exception e) {
+            FnLog.w(ctx, "同步 DNS 失败：" + e.getMessage());
+        }
+    }
+
     static String start(Context ctx, DeviceInfo d, Manifest m) {
         File script = startScript(ctx);
         if (!script.isFile()) return "尚未完成安装。";
+        syncDns(ctx);
         Shell.Result r = Shell.sh("sh '" + script.getAbsolutePath() + "'");
         if (!r.ok()) {
             FnLog.e(ctx, "启动脚本失败：" + r.output);
