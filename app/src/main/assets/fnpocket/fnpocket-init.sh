@@ -65,7 +65,98 @@ if [ "$TRIMDB" != 1 ] && [ "$PGOK" = 1 ]; then
 fi
 log "trim database: $TRIMDB"
 
-# 4) trim 主服务必须先起：它加载 handlers 时才会 CREATE TABLE IF NOT EXISTS（mount / users /
+# 4) 首个管理员账号（必须在 trim 主服务之前建好）：trim 的 user.hdl 启动时会把 /etc/passwd、
+#    /etc/group 读进内存缓存（cache_passwd_group），登录时 getpwnam_q/getgrnam_q 只查这份缓存。
+#    如果等 trim 起来后再写入账号，缓存里没有这个用户，密码再对也会被判“密码错误”。
+#    官方镜像里没有任何普通用户，新库也没走过初始化向导，这里按向导的 add1000 流程补建 uid 1000 管理员。
+AU="${FNPOCKET_USER:-admin}"
+AP="${FNPOCKET_PASS:-}"
+if [ -n "$AP" ]; then
+  if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
+    /usr/trim/bin/useradd -m -u 1000 -g 1000 -s /bin/bash -c "Administrator" "$AU" >> $L/account.log 2>&1
+    if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
+      log "useradd 未生效，手工写入 passwd"
+      echo "$AU:x:1000:1000:Administrator:/home/$AU:/bin/bash" >> /etc/passwd
+    fi
+  fi
+  mkdir -p "/home/$AU" 2>/dev/null
+  chown 1000:1000 "/home/$AU" 2>/dev/null
+  grep -q "^$AU:" /etc/shadow 2>/dev/null || echo "$AU:!:$(( $(date +%s) / 86400 )):0:99999:7:::" >> /etc/shadow
+  HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+  setpw=0
+  case "$HASH" in
+    ""|\!*|\**) setpw=1 ;;
+    *) setpw=0 ;;
+  esac
+  if [ "$setpw" = 1 ]; then
+    echo "$AU:$AP" | /usr/sbin/chpasswd >> $L/account.log 2>&1
+    HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+    still=0
+    case "$HASH" in ""|\!*|\**) still=1 ;; esac
+    if [ "$still" = 1 ]; then
+      # 兜底：用 rootfs 自带 python3 生成密码哈希直接写 shadow
+      python3 - "$AU" "$AP" >> $L/account.log 2>&1 <<'PYEOF'
+import crypt, sys
+u, p = sys.argv[1], sys.argv[2]
+h = crypt.crypt(p, crypt.mksalt(crypt.METHOD_SHA512))
+lines = open('/etc/shadow', encoding='utf-8').read().splitlines()
+for i, ln in enumerate(lines):
+    if ln.startswith(u + ':'):
+        f = ln.split(':')
+        f[1] = h
+        lines[i] = ':'.join(f)
+        break
+open('/etc/shadow', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+print('shadow hash set via python3 for', u)
+PYEOF
+      HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+    fi
+  fi
+  # 加入 Administrators 组：gpasswd 在 PRoot 里创建 /etc/group.lock 会报 ENOENT，
+  # 所以直接改写已有的 /etc/group 与 /etc/gshadow（只截断重写，不在 /etc 下新建文件）
+  python3 - "$AU" >> $L/account.log 2>&1 <<'PYEOF'
+import sys
+u = sys.argv[1]
+def patch(path, fallback):
+    try:
+        lines = open(path, encoding='utf-8').read().splitlines()
+    except OSError:
+        lines = []
+    found = False
+    out = []
+    for ln in lines:
+        f = ln.split(':')
+        if f and f[0] == 'Administrators':
+            found = True
+            while len(f) < 4:
+                f.append('')
+            members = [m for m in f[3].split(',') if m]
+            if u not in members:
+                members.append(u)
+            f[3] = ','.join(members)
+            ln = ':'.join(f)
+        out.append(ln)
+    if not found:
+        out.append(fallback)
+    open(path, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+patch('/etc/group', 'Administrators:x:1000:' + u)
+patch('/etc/gshadow', 'Administrators:!::' + u)
+print('Administrators group patched for', u)
+PYEOF
+  python3 - "$AU" "$AP" >> $L/account.log 2>&1 <<'PYEOF'
+import crypt, sys
+u, p = sys.argv[1], sys.argv[2]
+try:
+    h = [ln.split(':')[1] for ln in open('/etc/shadow', encoding='utf-8').read().splitlines() if ln.startswith(u + ':')][0]
+    print('shadow verify:', 'ok' if crypt.crypt(p, h) == h else 'MISMATCH')
+except Exception as e:
+    print('shadow verify error:', e)
+PYEOF
+  log "admin linux account: $AU uid=1000 group=$(grep '^Administrators:' /etc/group | cut -d: -f4)"
+  if [ -n "$HASH" ] && [ "${HASH#!}" = "$HASH" ]; then log "admin user: $AU (uid 1000) 已创建并设置密码"; else log "admin user: $AU 创建异常（shadow 未设置）"; fi
+fi
+
+# 5) trim 主服务必须先起：它加载 handlers 时才会 CREATE TABLE IF NOT EXISTS（mount / users /
 #    longtoken / sysdata …）。若启动时 trim 库还不存在，handler 全部加载失败但进程不退出，
 #    后面的服务就永远查不到表（表现为登录页能开、登录报密码错误）。
 sup trim /usr/trim/bin/trim
@@ -92,56 +183,8 @@ for i in $(seq 1 10); do
 done
 rm -f /tmp/fnpocket-vol.sql
 
-# 5) 首个管理员账号：fnOS 登录校验的是 Linux 用户体系（/etc/passwd + /etc/shadow + Administrators 组），
-#    官方 rootfs 镜像里没有任何普通用户，新库也从未走过“初始化向导”，
-#    所以登录页填对账号密码也会提示“密码错误”。这里按向导的 add1000 流程补建 uid 1000 管理员：
-#    建 Linux 用户 → 用 App 里显示的密码写 shadow → 加入 Administrators 组 → 补 users/groups 表记录。
-AU="${FNPOCKET_USER:-admin}"
-AP="${FNPOCKET_PASS:-}"
+# 6) 管理员在 fnOS 数据库里的记录（trim 的表建好后再补；Linux 侧账号已在 trim 启动前建好）
 if [ -n "$AP" ]; then
-  if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
-    /usr/trim/bin/useradd -m -u 1000 -g 1000 -s /bin/bash -c "Administrator" "$AU" >> $L/account.log 2>&1
-    if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
-      log "useradd 未生效，手工写入 passwd"
-      echo "$AU:x:1000:1000:Administrator:/home/$AU:/bin/bash" >> /etc/passwd
-    fi
-  fi
-  mkdir -p "/home/$AU" 2>/dev/null
-  chown 1000:1000 "/home/$AU" 2>/dev/null
-  HASH=""
-  grep -q "^$AU:" /etc/shadow 2>/dev/null || echo "$AU:!:$(( $(date +%s) / 86400 )):0:99999:7:::" >> /etc/shadow
-  HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-  setpw=0
-  case "$HASH" in
-    ""|\!*|\**) setpw=1 ;;
-    *) setpw=0 ;;
-  esac
-  if [ "$setpw" = 1 ]; then
-    echo "$AU:$AP" | /usr/sbin/chpasswd >> $L/account.log 2>&1
-    HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-    still=0
-    case "$HASH" in ""|\!*|\**) still=1 ;; esac
-    if [ "$still" = 1 ]; then
-      # 兜底：用 rootfs 自带 python3 生成 SHA-512 哈希直接写 shadow
-      python3 - "$AU" "$AP" >> $L/account.log 2>&1 <<'PYEOF'
-import crypt, sys, io
-u, p = sys.argv[1], sys.argv[2]
-h = crypt.crypt(p, crypt.mksalt(crypt.METHOD_SHA512))
-lines = open('/etc/shadow', encoding='utf-8').read().splitlines()
-for i, ln in enumerate(lines):
-    if ln.startswith(u + ':'):
-        f = ln.split(':')
-        f[1] = h
-        lines[i] = ':'.join(f)
-        break
-open('/etc/shadow', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
-print('shadow hash set via python3 for', u)
-PYEOF
-      HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-    fi
-  fi
-  /usr/bin/gpasswd -a "$AU" Administrators >> $L/account.log 2>&1 || true
-  # 组表与用户表：trim 的 user.hdl 建表后这两张表还是空的，补上管理员记录
   cat > /tmp/fnpocket-user.sql <<'SQL'
 INSERT INTO public.groups (gid, comment) VALUES (1000, 'default administrator group') ON CONFLICT (gid) DO NOTHING;
 INSERT INTO public.groups (gid, comment) VALUES (1001, 'default user group') ON CONFLICT (gid) DO NOTHING;
@@ -153,7 +196,6 @@ SQL
     sleep 1
   done
   rm -f /tmp/fnpocket-user.sql
-  if [ -n "$HASH" ] && [ "${HASH#!}" = "$HASH" ]; then log "admin user: $AU (uid 1000) 已创建并设置密码"; else log "admin user: $AU 创建异常（shadow 未设置）"; fi
 fi
 
 # 假 NetworkManager：PRoot 下真实 NM 的 netlink 走不通，用 D-Bus 服务顶替，供 network_service 读网卡/IP
