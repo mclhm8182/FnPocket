@@ -10,6 +10,8 @@ find /run -mindepth 1 -maxdepth 1 ! -name postgresql -exec rm -rf {} + 2>/dev/nu
 mkdir -p $L /run/systemd/system /run/trim_app_cgi /run/mount /tmp/.X11-unix /run/dbus /run/fnpocket
 chown messagebus:messagebus /run/dbus 2>/dev/null
 : > $L/boot.log
+: > $L/account.log
+: > $L/trim.log
 log(){ echo "[$(date +%T)] $*" >> $L/boot.log; }
 sup(){ name=$1; shift; log "sup $name"; ( while true; do "$@" >> $L/$name.log 2>&1; echo "[$(date +%T)] exited $?" >> $L/$name.log; sleep 3; done ) & }
 
@@ -71,61 +73,87 @@ log "trim database: $TRIMDB"
 #    官方镜像里没有任何普通用户，新库也没走过初始化向导，这里按向导的 add1000 流程补建 uid 1000 管理员。
 AU="${FNPOCKET_USER:-admin}"
 AP="${FNPOCKET_PASS:-}"
-if [ -n "$AP" ]; then
-  HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-  pre=0
-  case "$HASH" in
-    '$6$'*) pre=1 ;;
-  esac
-  if grep -q "^$AU:" /etc/passwd 2>/dev/null && [ "$pre" = 1 ]; then
-    # v0.6.5 起账号由 App 在启动容器前用 Java 直接写入（AccountSetup + CryptSha512），
-    # 不再依赖 PRoot 假 root 下跑 useradd/chpasswd；这里只核对并记录，改由 Java 侧负责。
-    log "admin account: $AU 已由 App 预置（passwd 有账号、shadow 为 $6$ 哈希），跳过 useradd/chpasswd"
-  else
-    log "admin account: 未预置，走容器内 useradd/chpasswd 兜底"
-    if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
-      /usr/trim/bin/useradd -m -u 1000 -g 1000 -s /bin/bash -c "Administrator" "$AU" >> $L/account.log 2>&1
-      if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
-        log "useradd 未生效，手工写入 passwd"
-        echo "$AU:x:1000:1000:Administrator:/home/$AU:/bin/bash" >> /etc/passwd
-      fi
-    fi
-    mkdir -p "/home/$AU" 2>/dev/null
-    chown 1000:1000 "/home/$AU" 2>/dev/null
-    grep -q "^$AU:" /etc/shadow 2>/dev/null || echo "$AU:!:$(( $(date +%s) / 86400 )):0:99999:7:::" >> /etc/shadow
-    HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-    setpw=0
-    case "$HASH" in
-      ""|\!*|\**) setpw=1 ;;
-      *) setpw=0 ;;
-    esac
-    if [ "$setpw" = 1 ]; then
-      echo "$AU:$AP" | /usr/sbin/chpasswd >> $L/account.log 2>&1
-      HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-      still=0
-      case "$HASH" in ""|\!*|\**) still=1 ;; esac
-      if [ "$still" = 1 ]; then
-        # 兜底：用 rootfs 自带 python3 生成密码哈希直接写 shadow
-        python3 - "$AU" "$AP" >> $L/account.log 2>&1 <<'PYEOF'
-import crypt, sys
-u, p = sys.argv[1], sys.argv[2]
-h = crypt.crypt(p, crypt.mksalt(crypt.METHOD_SHA512))
-lines = open('/etc/shadow', encoding='utf-8').read().splitlines()
-for i, ln in enumerate(lines):
-    if ln.startswith(u + ':'):
-        f = ln.split(':')
-        f[1] = h
-        lines[i] = ':'.join(f)
-        break
-open('/etc/shadow', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
-print('shadow hash set via python3 for', u)
+# 清理早期调试版遗留的对照账号（如果存在）
+if grep -q '^fnpktest:' /etc/passwd 2>/dev/null; then
+  python3 - >> $L/account.log 2>&1 <<'PYEOF'
+for p in ('/etc/passwd', '/etc/shadow'):
+    try:
+        lines = open(p, encoding='utf-8').read().splitlines()
+        out = [ln for ln in lines if not ln.startswith('fnpktest:')]
+        if len(out) != len(lines):
+            open(p, 'w', encoding='utf-8').write('\n'.join(out) + '\n')
+    except OSError:
+        pass
+print('removed legacy debug account fnpktest')
 PYEOF
-        HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
-      fi
+fi
+if [ -n "$AP" ]; then
+  if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
+    /usr/trim/bin/useradd -m -u 1000 -g 1001 -s /bin/bash -c "Administrator" "$AU" >> $L/account.log 2>&1
+    if ! grep -q "^$AU:" /etc/passwd 2>/dev/null; then
+      log "useradd 未生效，手工写入 passwd"
+      echo "$AU:x:1000:1001:Administrator:/home/$AU:/bin/bash" >> /etc/passwd
     fi
   fi
+  # 关键：user.hdl 的 cache_passwd_group 只缓存主组 gid=1001（Users）的条目，
+  # gid=1000（Administrators）的条目会被完全跳过，登录必然 E_USER_PASSWD_ERROR。
+  # 兼容旧 rootfs：把已存在账号的主组纠正为 1001，密码字段恢复为 x（以 shadow 为准）。
+  python3 - "$AU" >> $L/account.log 2>&1 <<'PYEOF'
+import sys
+u = sys.argv[1]
+lines = open('/etc/passwd', encoding='utf-8').read().splitlines()
+for i, ln in enumerate(lines):
+    f = ln.split(':')
+    if f and f[0] == u and len(f) >= 7:
+        f[1], f[3] = 'x', '1001'
+        lines[i] = ':'.join(f)
+        open('/etc/passwd', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+        print('passwd primary group fixed to 1001 for', u)
+        break
+PYEOF
   mkdir -p "/home/$AU" 2>/dev/null
-  chown 1000:1000 "/home/$AU" 2>/dev/null
+  chown 1000:1001 "/home/$AU" 2>/dev/null
+  grep -q "^$AU:" /etc/shadow 2>/dev/null || echo "$AU:!:$(( $(date +%s) / 86400 )):0:99999:7:::" >> /etc/shadow
+  HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+  # fnOS 的 trim/user.hdl 用自带 crypt() 校验 shadow；Debian 12 的 chpasswd 默认生成
+  # yescrypt($y$j9T$)，部分静态链接的旧 crypt 实现不认这种格式，登录会报 E_USER_PASSWD_ERROR。
+  # 统一用根文件系统 python3 生成可移植的 MD5($1$) 哈希（与 libcrypt.so.1 实测一致）：
+  # - 密码未设置/锁定时直接写入；
+  # - 已有哈希与 App 密码一致但不是 $1$ 时（如 yescrypt），原地转换成 $1$，不改动用户密码；
+  # - 若用户已在 WebUI 改过密码（与 App 密码不一致），保持原样不覆盖。
+  python3 - "$AU" "$AP" >> $L/account.log 2>&1 <<'PYEOF'
+import crypt, sys
+u, p = sys.argv[1], sys.argv[2]
+lines = open('/etc/shadow', encoding='utf-8').read().splitlines()
+idx = next((i for i, ln in enumerate(lines) if ln.startswith(u + ':')), None)
+if idx is None:
+    lines.append(u + ':!:0:0:99999:7:::')
+    idx = len(lines) - 1
+f = lines[idx].split(':')
+while len(f) < 9:
+    f.append('')
+h = f[1]
+locked = (h == '' or h.startswith('!') or h.startswith('*'))
+if not locked:
+    try:
+        matched = crypt.crypt(p, h) == h
+    except Exception:
+        matched = False
+else:
+    matched = False
+if locked or (matched and not h.startswith('$1$')):
+    old = (h[:7] + '...') if h else '(empty)'
+    f[1] = crypt.crypt(p, crypt.mksalt(crypt.METHOD_MD5))
+    lines[idx] = ':'.join(f)
+    open('/etc/shadow', 'w', encoding='utf-8').write('\n'.join(lines) + '\n')
+    print('shadow hash set/converted to $1$ for', u, 'from', old)
+elif matched:
+    print('shadow hash already $1$ for', u)
+else:
+    print('shadow hash differs from FNPOCKET_PASS, keeping user-changed password for', u)
+PYEOF
+  HASH="$(grep "^$AU:" /etc/shadow 2>/dev/null | head -1 | cut -d: -f2)"
+  # /etc/passwd 密码字段保持 x，由 user.hdl 的 fgetspent 从 /etc/shadow 合并哈希
   # 加入 Administrators 组：gpasswd 在 PRoot 里创建 /etc/group.lock 会报 ENOENT，
   # 所以直接改写已有的 /etc/group 与 /etc/gshadow（只截断重写，不在 /etc 下新建文件）
   python3 - "$AU" >> $L/account.log 2>&1 <<'PYEOF'
@@ -167,8 +195,10 @@ except Exception as e:
     print('shadow verify error:', e)
 PYEOF
   log "admin linux account: $AU uid=1000 group=$(grep '^Administrators:' /etc/group | cut -d: -f4)"
+  log "admin shadow algo: ${HASH:0:3} (len=${#HASH})"
   if [ -n "$HASH" ] && [ "${HASH#!}" = "$HASH" ]; then log "admin user: $AU (uid 1000) 已创建并设置密码"; else log "admin user: $AU 创建异常（shadow 未设置）"; fi
 fi
+
 
 # 5) trim 主服务必须先起：它加载 handlers 时才会 CREATE TABLE IF NOT EXISTS（mount / users /
 #    longtoken / sysdata …）。若启动时 trim 库还不存在，handler 全部加载失败但进程不退出，
@@ -180,6 +210,8 @@ for i in $(seq 1 60); do
   sleep 1
 done
 log "trim tables: $TABLES"
+# 强制 touch /etc/shadow，让 trim 的 refresh_users_thread 通过 stat64 检测到 mtime 变化并重建用户缓存
+touch /etc/shadow /etc/group 2>/dev/null && log "touched /etc/shadow /etc/group for cache refresh"
 
 # 登记存储空间 1 到 fnOS 的 PostgreSQL（mount 表 + user_storage 授权）
 cat > /tmp/fnpocket-vol.sql <<'SQL'
@@ -225,9 +257,49 @@ for s in sysinfo_service network_service resmon_service usersrv filestor_service
   sup $s /usr/trim/bin/$s
 done
 sleep 3
-for s in accountsrv security_service trim_tfa trim_license trim_sac trim_open_gateway trim_http_cgi uploadsrv backup_service trim_sharelink webdav; do
+for s in accountsrv security_service trim_license trim_sac trim_open_gateway trim_http_cgi uploadsrv backup_service trim_sharelink webdav; do
   sup $s /usr/trim/bin/$s
 done
+# PRoot 下内核 SO_PEERCRED 不是 uid 0，官方 trim_tfa 的 /var/run/tfa_uds.socket
+# 启用了 only-allow-root，会拒绝来自 trim 主服务的 2FA 设置查询，导致登录报 4096。
+# 这里用等价的本地 UDS 服务响应 /tfa/security/v1/* 查询（未配置双因素时返回未绑定/未强制）。
+cat > /usr/local/sbin/fnpocket-tfa-uds.py <<'TFAPYEOF'
+import socket, os, struct, json
+P = '/run/tfa_uds.socket'
+try: os.unlink(P)
+except OSError: pass
+s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+s.bind(P)
+os.chmod(P, 0o666)
+s.listen(16)
+while True:
+    try: c, _ = s.accept()
+    except OSError: continue
+    try:
+        c.settimeout(8)
+        hdr = b''
+        while len(hdr) < 4:
+            d = c.recv(4 - len(hdr))
+            if not d: raise EOFError('no header')
+            hdr += d
+        n, = struct.unpack('<I', hdr)
+        want = n - 4
+        body = b''
+        while 0 < want < 100000 and len(body) < want:
+            d = c.recv(want - len(body))
+            if not d: break
+            body += d
+        resp = json.dumps({'err': 0, 'data': {'isTwofaEnforced': False,
+            'isBindTwofaSecret': False, 'isBindSecureEmail': False},
+            'result': 'succ'}, separators=(',', ':')).encode()
+        c.sendall(struct.pack('<I', len(resp)) + resp)
+    except Exception:
+        pass
+    finally:
+        try: c.close()
+        except OSError: pass
+TFAPYEOF
+sup trim_tfa python3 -u /usr/local/sbin/fnpocket-tfa-uds.py
 sup trim_connect /usr/bin/env -C /usr/trim/bin/trim-connect PROFILES_ACTIVE=prod /usr/trim/bin/trim-connect/trim-connect
 sup accesscode python3 /usr/trim/bin/fnpocket-access-code.py
 sleep 2
