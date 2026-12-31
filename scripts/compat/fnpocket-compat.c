@@ -7,6 +7,7 @@
 #include <stdio.h>
 #include <sys/stat.h>
 #include <sys/sysmacros.h>
+#include <sys/socket.h>
 #include <fcntl.h>
 #include <errno.h>
 #include <time.h>
@@ -151,3 +152,26 @@ FILE *fopen64(const char *path, const char *mode) {
  * 这里对虚拟卷路径返回 0（libnfile 内导出符号，PLT 调用可被预加载库覆盖）。 */
 int is_on_root_partition(const char *path) { (void)path; return 0; }
 int l_is_on_root_partition(const char *path) { (void)path; return 0; }
+
+/* ---- PostgreSQL 本地 peer 认证 ----
+ * postgres 由独立 PRoot 实例以 -i 105:116 运行，其 fake_id0 扩展会把
+ * SO_PEERCRED 里的对端 uid 改写成 postgres 自己的假 uid（105），导致
+ * 客户端（主 PRoot 实例中的 trim_sac 等，假 uid 0）的 peer 认证失败、
+ * trim_sac 启动即 panic。这里在 postgres 进程内把 SO_PEERCRED 的对端
+ * uid/gid 还原为 0（root），与上层 fake root 身份一致，让 pg_ident 的
+ * trim_root / sac_local 映射正常工作。 */
+int getsockopt(int sockfd, int level, int optname, void *optval, socklen_t *optlen) {
+    static int (*real)(int, int, int, void *, socklen_t *);
+    if (!real) real = dlsym(RTLD_NEXT, "getsockopt");
+    int r = real(sockfd, level, optname, optval, optlen);
+    if (r == 0 && level == SOL_SOCKET && optname == SO_PEERCRED && optval && optlen &&
+        *optlen >= sizeof(struct ucred)) {
+        const char *sp = getenv("FNPOCKET_SELF_EXE");
+        if (sp && strstr(sp, "postgres")) {
+            struct ucred *uc = (struct ucred *)optval;
+            uc->uid = 0;
+            uc->gid = 0;
+        }
+    }
+    return r;
+}

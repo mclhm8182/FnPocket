@@ -1,6 +1,6 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.4.0.apk`（约 676 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥与兼容层）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.4.1.apk`（约 676 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥与兼容层）。
 
 ## 使用流程
 
@@ -29,7 +29,7 @@
 
 | 文件 | 作用 |
 |---|---|
-| `libfnpocket-compat.so` | 接管 `readlink(/proc/self/exe)`、`access/faccessat`、`statx`，修复 PRoot 下 glibc 程序误判 ENOENT（`postgres` 起不来的根因）；把 `/proc/self/mountinfo` 重定向到带 `/vol1` 挂载行的副本，并覆盖 `is_on_root_partition()` 让文件管理允许在虚拟卷建目录 |
+| `libfnpocket-compat.so` | 接管 `readlink(/proc/self/exe)`、`access/faccessat`、`statx`，修复 PRoot 下 glibc 程序误判 ENOENT（`postgres` 起不来的根因）；把 `/proc/self/mountinfo` 重定向到带 `/vol1` 挂载行的副本，并覆盖 `is_on_root_partition()` 让文件管理允许在虚拟卷建目录；拦截 `getsockopt(SO_PEERCRED)` 在 postgres 进程内把对端 uid/gid 还原为 0，修复 proot 5.1.107 的 fake_id0 把 peer 凭证写成假 uid 105 导致 `trim_sac` 的 PostgreSQL peer 认证失败、启动即 panic 的问题 |
 | `perm_access.so` | 接管 trimfs magic `faccessat(0xffffabae,…)` 按真实 POSIX/ACL 判权，避免上传、重命名报 EBADF |
 | `volume_semantics.so` | 接管回收站/彻底删除的 `unlinkat` 负 dirfd，写入 `/vol1/<uid>/.@#local/trash` |
 | `volumes.json` | 虚拟卷声明：`存储空间1`、`/vol1`、固定 UUID、安装前选择的 `quotaGb` |
@@ -69,7 +69,7 @@
 ## 已知限制
 
 - **存储空间是目录卷**：`存储空间 1` 由 rootfs 内目录 `/vol1` + 元数据桥模拟，不占真实块设备，`存储空间管理` 里的「创建存储空间」向导（LVM/mkfs）在 PRoot 下仍不可用；容量上限由安装前滑动条决定（配额展示），实际占用仍受手机剩余空间限制。
-- **手动安装第三方 fpk**：从手机目录选包与安全提示流程已通，最终安装需依赖真实 fpk 的 `cmd/install_init` 等钩子；重打包的自制包在 PRoot 下执行钩子报 `bad address`，待用真实第三方包复测。
+- **第三方 fpk 手动安装（v0.4.1 实测通过）**：从 GitHub 下载 FnVista（飞牛视野）1.2.49，经应用中心「手动安装 → 从 NAS 添加 → 手机存储」选择后完成未验证确认、安装说明向导、安装（安装中 55% → 成功）与自动启动；已安装列表出现飞牛视野，桌面出现图标，点开可用（Current Wallpaper / Daily Picks），桌面壁纸被实际替换为当日 Bing 图，容器重启后仍保持安装并可再次打开。过程中定位的旧 proot 5.1.0 `fork/exec ... bad address` 只存在于早期测试沙箱（真机 APK 内置 Termux proot 5.1.107.107，无此问题）；proot 5.1.107 的 SO_PEERCRED 改写问题由 compat 的 `getsockopt` 钩子修复。
 - **真机待复测**：v0.3.0 的整套启动链在宿主 x86_64 + qemu-aarch64 上实测通过，尚未在 arm64 真机（红米 Note 5）跑完完整安装流程；`proot -i`、hostnamed/timedated 在 Termux PRoot 下的表现需以真机日志为准。
 - **WebView 版本**：fnOS 1.2 前端使用了可选链等语法，Android System WebView 低于 Chromium 80 会直接报 `SyntaxError` 卡在加载图。`WebUiActivity` 启动时会读 UA 里的 `Chrome/<版本>`，过低就弹窗提示升级或改用系统浏览器打开。
 - **架构**：内置的 PRoot、loader、libtalloc 均为 arm64，x86_64 设备只能体验界面，走不到启动那一步（自检里会标成警告）。

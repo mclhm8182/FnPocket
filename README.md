@@ -6,7 +6,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 打开之后是什么体验
 
-1. 安装 `FnPocket-v0.4.0.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储），折叠成一行结果，点开看明细。
+1. 安装 `FnPocket-v0.4.1.apk`，打开即自动做设备自检（架构、Android 版本、内核、内存、可用存储），折叠成一行结果，点开看明细。
 2. 在「飞牛账户」填用户名（默认 `admin`）和密码，密码默认已随机生成 12 位；首次进入会先过 fnOS 初始化向导（设备名、管理员、密码、协议），这些都由 App 按预设自动填好并提交，之后落到登录页自动填入。
 3. 「存储空间」会读出手机当前可用空间，用滑动条在 4 / 8 / 16 / 32 GB 档位之间选预留上限（默认 8 GB，超过手机可用空间的档位置灰不可选）；安装时即建好 `vol1/1000` 目录并写入配额，进系统就是现成的「存储空间 1」。
 4. 在「运行权限」把各项点成绿色：通知权限、后台保活（前台服务 + 唤醒锁）、电池优化不限制、手机存储共享（Android 11+ 给「所有文件访问」权限），锁屏后容器不掉线，手机相册/下载也挂进飞牛。
@@ -52,7 +52,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 - **存储元数据桥** `fnos_bridge`（Python 回环代理，监听 5666 → 上游 nginx 5665）：登录后按单管理员（uid 1000）补齐主体，合成 `stor.listStor`、`stor.calcSpace` 等响应，容量按 `quotaGb` 与目录实际占用计算，所以存储页显示的是用户选的 8 GB 上限。
 - **挂载表与权限兼容层**：`libfnpocket-compat.so` 把 `/proc/self/mountinfo` 重定向到带 `/vol1` 挂载行的副本，并覆盖 `is_on_root_partition()`（否则 PRoot 里 `/vol1` 与 `/` 同设备被当成系统盘，新建文件夹报「无效的操作」）；`perm_access.so` 接管 trimfs magic `faccessat`，`volume_semantics.so` 接管回收站 `unlinkat` 负 dirfd。
 - **手机存储共享**：启动脚本把手机 `/storage/emulated/0`（或 `/sdcard`）`bind` 到 `/vol1/1000/手机存储`，Android 11+ 在 App 里点一下「手机存储共享」授「所有文件访问」权限；飞牛文件管理 → 我的文件 → 手机存储里就是手机真实相册（DCIM/Camera）、下载等目录，可直接读写。容量统计会跳过该目录，不占卷配额。
-- **应用中心与手动安装**：`trim_app_center` 随栈启动，容器内同步 DNS 后应用中心可正常加载官方 17 个与社区 800+ 应用并下载安装；「手动安装」可从电脑上传，也可「从 NAS 添加」直接在手机存储目录里选 `.fpk`，走 fnOS 的未验证应用确认与包校验流程。
+- **应用中心与手动安装**：`trim_app_center` 随栈启动，容器内同步 DNS 后应用中心可正常加载官方 17 个与社区 800+ 应用并下载安装；「手动安装」可从电脑上传，也可「从 NAS 添加」直接在手机存储目录里选 `.fpk`，走 fnOS 的未验证应用确认与包校验流程。**第三方 FPK 已实测跑通**：从 GitHub 下载的 FnVista（飞牛视野）1.2.49 通过应用中心「手动安装 → 从 NAS 添加 → 手机存储」完成安装、启动并正常工作（见下）。
 
 ## 实测记录（2026-12-31，v0.4.0）
 
@@ -75,11 +75,18 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 | 手动安装入口 | [32-fnos-manual-install.png](docs/screenshots/32-fnos-manual-install.png) | 手动安装弹窗显示目标存储空间 1 与「从电脑上传 / 从 NAS 添加」 |
 | 从手机选 fpk | [33-fnos-manual-phone-fpk.png](docs/screenshots/33-fnos-manual-phone-fpk.png) | 「从 NAS 添加」的 fpk 选择器进入 `手机存储/Download` 列出 fpk 文件，选中后走未验证应用确认与包校验 |
 | 局域网访问 | [34-fnos-lan-desktop.png](docs/screenshots/34-fnos-lan-desktop.png) | 用手机网卡 IP `http://<LAN IP>:5666`（而非 127.0.0.1）打开并登录成功，同网段设备同样可行 |
+| 第三方 FPK 安装 | [36-fnos-thirdparty-install.png](docs/screenshots/36-fnos-thirdparty-install.png) | 手动安装 GitHub 下载的 `FnVista-1.2.49.fpk`（archive 1.1 MB），过未验证确认「同意」与安装说明「下一步」后进入安装中 55% |
+| 已安装列表 | [35-fnos-appcenter-installed.png](docs/screenshots/35-fnos-appcenter-installed.png) | 应用中心「已安装」出现飞牛视野（带图标与「打开」），与 Python 3.12、文本编辑器、相册、影视并列 |
+| 第三方应用界面 | [37-fnos-fnvista-ui.png](docs/screenshots/37-fnos-fnvista-ui.png) | 点桌面「飞牛视野」图标打开其设置界面：Current Wallpaper 显示今日 Bing 图，「Daily Picks」有 7 张回填的 4K 图 |
+| 桌面壁纸已更换 | [38-fnos-wallpaper-desktop.png](docs/screenshots/38-fnos-wallpaper-desktop.png) | 桌面背景已被 FnVista 换成当天 Bing 壁纸（「再见，2026！」大本钟跨年图），桌面出现飞牛视野图标；容器重启后重新登录应用仍在并自动启动 |
 
 **如实说明的边界与未完成项**：
 
 - 存储空间 1 是 rootfs 内的目录卷（占用手机内部存储 App 数据区）+ 元数据桥，不是真实块设备：`存储空间管理` 里点「创建存储空间」走 LVM/mkfs 仍不可行，默认卷由安装阶段预置并可在装前用滑动条改容量，进系统即用。
-- 手动安装用重打包的测试 fpk 验证到「从手机存储选中 fpk → 未验证提示 → 包校验」阶段；自造包缺少官方安装钩子格式，在 PRoot 下执行 `cmd/install_init` 报 `bad address`，真实第三方 `.fpk` 的最终落地需真机复测。应用商店内官方应用的下载与安装已实测成功（文本编辑器）。
+- 第三方 FPK 的安装与运行已实测通过（FnVista 1.2.49：安装 → 启动 → UI → 桌面壁纸实际生效）。过程中定位并修掉两个 PRoot 兼容问题（v0.4.1）：
+  - 旧版 proot 5.1.0（仅早期测试沙箱使用，真机 APK 内置的是 Termux proot 5.1.107.107）在 `fork/exec` 安装脚本时报 `bad address`，换用与真机一致的 5.1.107 后不再出现；
+  - proot 5.1.107 的 fake_id0 会把 `SO_PEERCRED` 对端 uid 改写成 postgres 自己的假 uid（105），导致 `trim_sac` 启动即 panic（登录后应用中心 `502 /sac/rpcproxy`）。`libfnpocket-compat.so` 新增 `getsockopt` 钩子，在 postgres 进程内把 `SO_PEERCRED` 还原为 uid/gid 0，`trim_sac` 恢复常驻。
+- FnVista 的运行日志显示它正常抓取 Bing 每日壁纸、生成缩略图并同步到桌面，但「插入自定义壁纸行」有一处警告（写入 trim_sac 数据库的自定义壁纸行）；桌面壁纸经文件同步已生效，不依赖该行。依赖 cron 的定时自动更新取决于容器内是否有 cron 守护（PRoot 下没有 systemd/cron，需应用自身看门狗或后续补一个轻量 cron 调度）。
 - 上面的实测跑在宿主 x86_64 + qemu-aarch64，沙箱内没有 Android 与 arm64 内核；APK 在 arm64 真机（红米 Note 5）上的完整安装链仍需真机复测。真机需授予「所有文件访问」权限后手机存储才可读写；Android 8/9 原厂 WebView 低于 Chromium 80 时先更新 WebView。
 - 少数非关键接口（`mountmgr.task.list`、`liveupdate.check`）在无磁盘/离线环境下会返回错误，不影响桌面、设置、存储与文件管理使用。
 
@@ -89,7 +96,7 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 FnPocket/
 ├── app/                  # 安卓端向导式一键安装器（Gradle，无第三方依赖）
 │   └── src/main/assets/  # manifest.json、devices.json、fnpocket/（兼容层、服务守护、假 NM、存储桥）
-├── releases/             # 签名 APK：FnPocket-v0.4.0.apk
+├── releases/             # 签名 APK：FnPocket-v0.4.1.apk
 ├── scripts/              # 可选高级路径：原生分区刷入与设备检测
 ├── devices/              # 机型配置（whyred / alioth）
 ├── docs/                 # App 说明、适配指南、路线图、图标候选
