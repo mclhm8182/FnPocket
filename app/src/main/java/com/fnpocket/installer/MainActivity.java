@@ -67,6 +67,8 @@ public class MainActivity extends Activity {
     private TextView btnOpen;
     private TextView btnLocal;
     private TextView lanView;
+    private TextView storeNote;
+    private TextView btnCopyLogin;
 
     private EditText userEdit;
     private EditText passEdit;
@@ -77,6 +79,12 @@ public class MainActivity extends Activity {
     private boolean busy = false;
     private boolean done = false;
     private boolean autoOpened = false;
+
+    // 下载速度/剩余时间平滑估算（仅在 UI 线程读写）
+    private long dlLastTime = 0;
+    private long dlLastBytes = 0;
+    private double dlRate = 0;
+    private String dlEta = "";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -142,6 +150,20 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams prlp = lp(MP, WC);
         prlp.topMargin = dp(4);
         accCard.addView(passRow, prlp);
+
+        // 复制按钮：其他设备/浏览器登录 NAS 时直接粘贴账号密码
+        LinearLayout copyRow = new LinearLayout(this);
+        copyRow.setOrientation(LinearLayout.HORIZONTAL);
+        copyRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView copyUser = linkButton("复制账号");
+        TextView copyPass = linkButton("复制密码");
+        copyRow.addView(copyUser);
+        copyRow.addView(copyPass);
+        accCard.addView(copyRow, lp(MP, WC));
+        copyUser.setOnClickListener(v ->
+                copyText("账号", userEdit.getText().toString().trim()));
+        copyPass.setOnClickListener(v ->
+                copyText("密码", passEdit.getText().toString()));
 
         TextView accHint = new TextView(this);
         accHint.setText("默认已随机生成 12 位密码，进入后台时自动填入登录框");
@@ -246,7 +268,7 @@ public class MainActivity extends Activity {
         }
         storeCard.addView(tickRow, lp(MP, WC));
 
-        TextView storeNote = new TextView(this);
+        storeNote = new TextView(this);
         storeNote.setTextSize(11);
         storeNote.setTextColor(Color.parseColor("#9CA3AF"));
         storeNote.setPadding(0, dp(8), 0, 0);
@@ -289,6 +311,8 @@ public class MainActivity extends Activity {
 
             @Override
             public void onStopTrackingTouch(SeekBar seekBar) {
+                // 已安装的系统也能调整容量：写回卷声明并让元数据桥重新加载，不用重装
+                if (done && !busy) applyQuota(storeChoices[curIdx[0]]);
             }
         });
         renderStore.run();
@@ -344,6 +368,16 @@ public class MainActivity extends Activity {
         lanView.setPadding(0, dp(10), 0, 0);
         lanView.setVisibility(View.GONE);
         root.addView(lanView, lp(MP, WC));
+
+        // 装好后一键复制登录信息（局域网地址 + 账号 + 密码），方便其他设备/电脑登录这台 NAS
+        btnCopyLogin = linkButton("复制登录信息（地址 · 账号 · 密码）");
+        btnCopyLogin.setTextSize(14);
+        btnCopyLogin.setGravity(Gravity.CENTER);
+        btnCopyLogin.setVisibility(View.GONE);
+        btnCopyLogin.setOnClickListener(v -> copyLoginInfo());
+        LinearLayout.LayoutParams clp = lp(MP, WC);
+        clp.topMargin = dp(2);
+        root.addView(btnCopyLogin, clp);
 
         // 次级操作
         LinearLayout foot = new LinearLayout(this);
@@ -624,13 +658,16 @@ public class MainActivity extends Activity {
                 manifest = m;
                 StringBuilder sb = new StringBuilder();
                 int pass = 0;
+                int warn = 0;
                 for (DeviceInfo.Check c : d.checks) {
                     if (c.state == 0) pass++;
+                    if (c.state == 1) warn++;
                     sb.append(c.state == 0 ? "✓ " : (c.state == 1 ? "· " : "✕ "))
                             .append(c.title).append("　").append(c.detail).append("\n");
                 }
                 checkDetail.setText(sb.toString().trim());
-                checkSummary.setText("设备检查　" + pass + " / " + d.checks.size() + " 项通过 · 点击查看");
+                checkSummary.setText("设备检查　" + pass + " / " + d.checks.size() + " 项通过"
+                        + (warn > 0 ? "，" + warn + " 项提醒（不影响安装）" : "") + " · 点击查看");
                 done = LocalBuilder.isBuilt(this);
                 refreshDone();
             });
@@ -644,11 +681,16 @@ public class MainActivity extends Activity {
             setStatus("fnOS 已安装，可进入后台", GREEN);
             btnMain.setText("重新安装 fnOS");
             btnOpen.setVisibility(View.VISIBLE);
+            btnCopyLogin.setVisibility(View.VISIBLE);
+            if (storeNote != null) {
+                storeNote.setText("已安装：拖动滑块即时调整「存储空间 1」容量上限，无需重装");
+            }
             showLanUrl();
         } else {
             setStatus(ok ? "准备就绪，点下方按钮开始安装" : "这台设备暂不支持，详见设备检查", ok ? GREEN : RED);
             btnMain.setText("一键安装 fnOS");
             btnOpen.setVisibility(View.GONE);
+            btnCopyLogin.setVisibility(View.GONE);
             lanView.setVisibility(View.GONE);
         }
         setMainEnabled(ok && !busy);
@@ -656,14 +698,19 @@ public class MainActivity extends Activity {
         btnLocal.setAlpha(busy ? 0.4f : 1f);
     }
 
-    private void showLanUrl() {
+    private String lanUrl() {
         String ip = device == null ? "" : device.localIp;
-        if (ip == null || ip.isEmpty() || "0.0.0.0".equals(ip)) {
+        if (ip == null || ip.isEmpty() || "0.0.0.0".equals(ip)) return "";
+        int port = manifest == null ? 5666 : manifest.webuiPort;
+        return "http://" + ip + ":" + port;
+    }
+
+    private void showLanUrl() {
+        final String url = lanUrl();
+        if (url.isEmpty()) {
             lanView.setVisibility(View.GONE);
             return;
         }
-        int port = manifest == null ? 5666 : manifest.webuiPort;
-        final String url = "http://" + ip + ":" + port;
         lanView.setText("同一局域网访问：" + url + "（点击复制）");
         lanView.setVisibility(View.VISIBLE);
         lanView.setOnClickListener(v -> {
@@ -671,6 +718,72 @@ public class MainActivity extends Activity {
             if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("fnOS", url));
             Toast.makeText(this, "已复制 " + url, Toast.LENGTH_SHORT).show();
         });
+    }
+
+    /** 复制一段文本到剪贴板并提示。 */
+    private void copyText(String label, String value) {
+        if (value == null || value.isEmpty()) {
+            Toast.makeText(this, "没有可复制的" + label, Toast.LENGTH_SHORT).show();
+            return;
+        }
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("fnOS " + label, value));
+        Toast.makeText(this, label + "已复制：" + value, Toast.LENGTH_SHORT).show();
+    }
+
+    /** 一键复制给其他设备登录用的完整信息：地址 + 账号 + 密码。 */
+    private void copyLoginInfo() {
+        String url = lanUrl();
+        if (url.isEmpty()) url = "http://127.0.0.1:5666";
+        String text = "飞牛 fnOS 登录信息\n"
+                + "地址：" + url + "\n"
+                + "账号：" + Prefs.user(this) + "\n"
+                + "密码：" + Prefs.pass(this);
+        ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
+        if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("fnOS 登录信息", text));
+        Toast.makeText(this, "登录信息已复制，可粘贴发给其他设备", Toast.LENGTH_LONG).show();
+    }
+
+    /** 用滑动平均估算下载剩余时间；刚开始样本不足时给出占位提示 */
+    private String estimateEta(long downloaded, long total) {
+        if (total <= 0 || downloaded <= 0) return "";
+        if (downloaded >= total) return "已完成";
+        long now = System.currentTimeMillis();
+        if (dlLastTime == 0) {
+            dlLastTime = now;
+            dlLastBytes = downloaded;
+            return "正在估算剩余时间…";
+        }
+        long dt = now - dlLastTime;
+        if (dt < 1000) return dlEta;
+        double inst = (downloaded - dlLastBytes) * 1000.0 / dt;
+        if (inst < 0) inst = 0;
+        dlRate = dlRate <= 0 ? inst : dlRate * 0.7 + inst * 0.3;
+        dlLastTime = now;
+        dlLastBytes = downloaded;
+        if (dlRate < 1024) {
+            dlEta = "网络较慢，剩余时间待估…";
+            return dlEta;
+        }
+        long rem = (long) ((total - downloaded) / dlRate);
+        if (rem < 1) rem = 1;
+        if (rem >= 3600) dlEta = "剩余约 " + (rem / 3600) + " 小时 " + ((rem % 3600) / 60) + " 分";
+        else if (rem >= 60) dlEta = "剩余约 " + (rem / 60) + " 分 " + (rem % 60) + " 秒";
+        else dlEta = "剩余约 " + rem + " 秒";
+        return dlEta;
+    }
+
+    /** 已安装后调整存储空间容量：更新卷声明并重启元数据桥，容量立即生效。 */
+    private void applyQuota(int gb) {
+        setStatus("正在把存储空间上限调整为 " + gb + " GB…", BLUE);
+        new Thread(() -> {
+            String r = LocalBuilder.applyQuota(this, gb);
+            FnLog.i(this, "调整存储空间：" + r);
+            ui.post(() -> {
+                Toast.makeText(this, r, Toast.LENGTH_LONG).show();
+                setStatus(done ? "fnOS 已安装，可进入后台" : "准备就绪，点下方按钮开始安装", GREEN);
+            });
+        }).start();
     }
 
     private void pickLocalPackage() {
@@ -708,6 +821,10 @@ public class MainActivity extends Activity {
         FnLog.i(this, "开始安装 fnOS，账户=" + user);
 
         busy = true;
+        dlLastTime = 0;
+        dlLastBytes = 0;
+        dlRate = 0;
+        dlEta = "";
         setMainEnabled(false);
         btnLocal.setEnabled(false);
         btnOpen.setVisibility(View.GONE);
@@ -733,9 +850,11 @@ public class MainActivity extends Activity {
                         (name, downloaded, total) -> ui.post(() -> {
                             int pct = total > 0 ? (int) (downloaded * 100 / total) : 0;
                             progress.setProgress(pct);
+                            String eta = estimateEta(downloaded, total);
                             setStatus("正在下载 fnOS · " + pct + "%　"
                                     + downloaded / (1024 * 1024) + " / "
-                                    + (total > 0 ? total / (1024 * 1024) : "?") + " MiB", BLUE);
+                                    + (total > 0 ? total / (1024 * 1024) : "?") + " MiB"
+                                    + (eta.isEmpty() ? "" : "　" + eta), BLUE);
                         }),
                         (index, text) -> ui.post(() -> {
                             setStatus(text, BLUE);

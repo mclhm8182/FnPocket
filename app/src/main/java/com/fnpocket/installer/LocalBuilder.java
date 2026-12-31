@@ -59,11 +59,26 @@ final class LocalBuilder {
         } else {
             FnLog.i(ctx, "清单组件 " + c.name + "，源 " + c.url + " [" + c.offset + "+" + c.size + "]");
             progress.onStep(0, "检查 fnOS " + m.fnosVersion + " 系统镜像");
-            checkSource(c);
-            progress.onStep(1, "正在下载 fnOS 系统（可断点续传）");
-            dlProgress.onProgress(c.name, 0, c.size);
-            pkg = Downloader.download(c, cacheDir, dlProgress);
-            FnLog.i(ctx, "下载完成 " + pkg.getName() + " " + pkg.length() + " 字节");
+            // 下载前先找现成的包：手机 Download/FnPocket（公共，重装/清缓存后仍在）与 App 私有缓存
+            File dlDir = packageDir(ctx);
+            File legacyDir = cacheDir;
+            File found = Downloader.findExisting(c, dlDir);
+            if (found == null && legacyDir != null && !legacyDir.equals(dlDir)) {
+                found = Downloader.findExisting(c, legacyDir);
+            }
+            if (found != null) {
+                FnLog.i(ctx, "复用已下载的系统包：" + found.getAbsolutePath());
+                progress.onStep(1, "发现已下载的 fnOS 系统包，直接复用（无需重新下载）");
+                dlProgress.onProgress(c.name, found.length(), found.length());
+                pkg = found;
+            } else {
+                checkSource(c);
+                progress.onStep(1, "正在下载 fnOS 系统（可断点续传）");
+                dlProgress.onProgress(c.name, 0, c.size);
+                pkg = Downloader.download(c, dlDir, dlProgress);
+                FnLog.i(ctx, "下载完成 " + pkg.getAbsolutePath() + " " + pkg.length() + " 字节");
+            }
+            FnLog.i(ctx, "系统包位置：" + pkg.getAbsolutePath());
         }
 
         progress.onStep(2, "校验系统镜像完整性");
@@ -93,6 +108,29 @@ final class LocalBuilder {
         FnLog.i(ctx, "写入启动脚本并拉起 PRoot 容器");
         String startResult = start(ctx, d, m);
         return "fnOS " + m.fnosVersion + " 已就绪。" + startResult;
+    }
+
+    /**
+     * 系统包下载目录：优先手机公共「Download/FnPocket」——用户在文件管理器里能看到、
+     * 卸载重装或清缓存后仍在，重装直接复用；没有存储权限时回退 App 私有 cache。
+     */
+    static File packageDir(Context ctx) {
+        try {
+            File pub = new File(android.os.Environment.getExternalStoragePublicDirectory(
+                    android.os.Environment.DIRECTORY_DOWNLOADS), "FnPocket");
+            if (pub.isDirectory() || pub.mkdirs()) {
+                File probe = new File(pub, ".write-test");
+                if (probe.exists() || probe.createNewFile()) {
+                    probe.delete();
+                    return pub;
+                }
+            }
+        } catch (Exception e) {
+            FnLog.w(ctx, "公共 Download 目录不可写，回退私有缓存：" + e.getMessage());
+        }
+        File priv = new File(ctx.getFilesDir(), "fnos/cache");
+        priv.mkdirs();
+        return priv;
     }
 
     private static void checkSource(Manifest.Component c) throws Exception {
@@ -292,6 +330,41 @@ final class LocalBuilder {
             FnLog.i(ctx, "已同步手机网络 DNS：" + sb.toString().trim().replace("\n", ", "));
         } catch (Exception e) {
             FnLog.w(ctx, "同步 DNS 失败：" + e.getMessage());
+        }
+    }
+
+    /**
+     * 已安装后调整存储空间容量：改写容器里的卷声明 volumes.json，
+     * 再让常驻的 fnos_bridge 重新拉取（fnpocket-init.sh 的 sup 守护会在几秒内自动拉起），
+     * 刷新飞牛后台“存储空间”即显示新上限，不需要重装系统。
+     */
+    static String applyQuota(Context ctx, int gb) {
+        try {
+            File f = new File(rootfsDir(ctx), "usr/local/lib/fnos-container/volumes.json");
+            if (!f.isFile()) return "尚未完成安装，无法调整";
+            StringBuilder sb = new StringBuilder();
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(f), "UTF-8"))) {
+                String line;
+                while ((line = br.readLine()) != null) sb.append(line);
+            }
+            org.json.JSONArray arr = new org.json.JSONArray(sb.toString());
+            for (int i = 0; i < arr.length(); i++) {
+                org.json.JSONObject o = arr.getJSONObject(i);
+                o.put("quotaGb", gb);
+                arr.put(i, o);
+            }
+            writeText(f, arr.toString());
+            // 在宿主侧杀掉容器里的元数据桥进程，sup 守护 3 秒后会用新的 volumes.json 重新拉起。
+            // exec 让 shell 被 pkill 替换，pkill 排除自身 pid，不会误杀带同名字符串的 shell 父进程。
+            Shell.Result r = Shell.sh("exec pkill -f fnos_bridge");
+            FnLog.i(ctx, "volumes.json 已更新 quotaGb=" + gb + "，重启元数据桥 exit=" + r.exitCode
+                    + " " + r.output);
+            return "存储空间上限已调整为 " + gb + " GB"
+                    + (r.ok() ? "，刷新飞牛后台即可看到" : "（桥接服务未重启，稍后重开系统生效）");
+        } catch (Exception e) {
+            FnLog.e(ctx, "调整存储空间失败：" + e);
+            return "调整失败：" + e.getMessage();
         }
     }
 

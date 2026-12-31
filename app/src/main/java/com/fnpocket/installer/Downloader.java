@@ -13,6 +13,13 @@ final class Downloader {
         void onProgress(String name, long downloaded, long total);
     }
 
+    /** 在目录里找一份已经下载好、哈希校验通过的系统包；找不到返回 null。 */
+    static File findExisting(Manifest.Component c, File dir) {
+        if (dir == null || !dir.isDirectory()) return null;
+        File done = new File(dir, c.id + ".bin");
+        return (done.isFile() && hashMatches(done, c)) ? done : null;
+    }
+
     static File download(Manifest.Component c, File dir, Progress progress) throws Exception {
         if (!dir.exists() && !dir.mkdirs()) throw new Exception("无法创建下载目录");
         File part = new File(dir, c.id + ".part");

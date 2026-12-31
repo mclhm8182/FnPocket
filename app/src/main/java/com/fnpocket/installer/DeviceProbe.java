@@ -22,7 +22,7 @@ final class DeviceProbe {
         d.model = Build.MODEL;
         d.androidRelease = Build.VERSION.RELEASE;
         d.sdk = Build.VERSION.SDK_INT;
-        d.kernelVersion = readFirstLine("/proc/version");
+        d.kernelVersion = readKernel();
 
         ActivityManager am = (ActivityManager) ctx.getSystemService(Context.ACTIVITY_SERVICE);
         if (am != null) {
@@ -57,6 +57,22 @@ final class DeviceProbe {
         } catch (Exception e) {
             return Shell.getprop(key);
         }
+    }
+
+    /**
+     * 内核版本：Android 10+ 很多机型把 /proc/version 对普通应用隐藏了，
+     * 所以先用 Java 的 os.version（来自 uname(2)，各版本都能取到），
+     * 再回退 /proc/version 与 uname -r。
+     */
+    private static String readKernel() {
+        String v = null;
+        try {
+            v = System.getProperty("os.version");
+        } catch (Exception ignored) {
+        }
+        if (v == null || v.trim().isEmpty()) v = readFirstLine("/proc/version");
+        if (v == null || v.trim().isEmpty()) v = Shell.sh("uname -r").output;
+        return v == null ? "" : v.trim();
     }
 
     private static String readFirstLine(String path) {
@@ -100,8 +116,8 @@ final class DeviceProbe {
 
         int major = parseKernelMajor(d.kernelVersion);
         d.checks.add(new DeviceInfo.Check("Linux 内核",
-                major > 0 ? "主版本 " + major : "未知",
-                major >= 4 ? 0 : (major > 0 ? 1 : 1)));
+                major > 0 ? shortKernel(d.kernelVersion) + "（要求主版本 4 以上，仅提示）" : "未知",
+                major >= 4 ? 0 : 1));
 
         long ramGb = d.totalRamBytes / (1024L * 1024L * 1024L);
         d.checks.add(new DeviceInfo.Check("运行内存",
@@ -115,12 +131,23 @@ final class DeviceProbe {
 
         d.checks.add(new DeviceInfo.Check("电量与充电",
                 (d.batteryLevel < 0 ? "电量未知" : d.batteryLevel + "%")
-                        + (d.charging ? " · 充电中" : ""),
+                        + (d.charging ? " · 充电中" : " · 未充电（建议 50% 以上或接电源，仅提醒）"),
                 (d.charging || d.batteryLevel >= 50) ? 0 : 1));
 
         d.checks.add(new DeviceInfo.Check("运行环境",
                 d.rootAvailable ? "Root 已就绪" : (d.shizukuAvailable ? "Shizuku 已授权" : "普通应用模式"),
                 0));
+    }
+
+    /** 取内核版本号开头一段，如 4.19.157-perf+，避免整行 /proc/version 太长 */
+    private static String shortKernel(String s) {
+        if (s == null) return "";
+        String[] parts = s.trim().split("\\s+");
+        for (String p : parts) {
+            if (p.matches("[0-9]+\\.[0-9]+.*")) return p.length() > 36 ? p.substring(0, 36) : p;
+        }
+        String t = s.trim();
+        return t.length() > 36 ? t.substring(0, 36) : t;
     }
 
     private static int parseKernelMajor(String s) {

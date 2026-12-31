@@ -1,6 +1,6 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.4.1.apk`（约 676 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥与兼容层）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.5.0.apk`（约 676 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥与兼容层）。
 
 ## 使用流程
 
@@ -71,6 +71,11 @@
 - **存储空间是目录卷**：`存储空间 1` 由 rootfs 内目录 `/vol1` + 元数据桥模拟，不占真实块设备，`存储空间管理` 里的「创建存储空间」向导（LVM/mkfs）在 PRoot 下仍不可用；容量上限由安装前滑动条决定（配额展示），实际占用仍受手机剩余空间限制。
 - **第三方 fpk 手动安装（v0.4.1 实测通过）**：从 GitHub 下载 FnVista（飞牛视野）1.2.49，经应用中心「手动安装 → 从 NAS 添加 → 手机存储」选择后完成未验证确认、安装说明向导、安装（安装中 55% → 成功）与自动启动；已安装列表出现飞牛视野，桌面出现图标，点开可用（Current Wallpaper / Daily Picks），桌面壁纸被实际替换为当日 Bing 图，容器重启后仍保持安装并可再次打开。过程中定位的旧 proot 5.1.0 `fork/exec ... bad address` 只存在于早期测试沙箱（真机 APK 内置 Termux proot 5.1.107.107，无此问题）；proot 5.1.107 的 SO_PEERCRED 改写问题由 compat 的 `getsockopt` 钩子修复。
 - **真机待复测**：v0.3.0 的整套启动链在宿主 x86_64 + qemu-aarch64 上实测通过，尚未在 arm64 真机（红米 Note 5）跑完完整安装流程；`proot -i`、hostnamed/timedated 在 Termux PRoot 下的表现需以真机日志为准。
+- **系统外设置面板（v0.5.0）**：FnPocket 外壳（MainActivity）在装好后仍然是这台 NAS 的设置中心——状态、存储空间滑块（拖动后 `LocalBuilder.applyQuota()` 改写容器内 `volumes.json` 的 `quotaGb` 并重启 `fnos_bridge` 元数据桥，容量即时生效，不需要重装）、运行权限（通知/后台保活/电池优化/手机存储共享）、设备检查、局域网地址、日志；WebView 右下角悬浮「设置」按钮可随时回到外壳或复制地址/查看日志；前台通知点击也会回到 MainActivity。
+- **账号与登录信息复制（v0.5.0）**：账户卡片有「复制账号」「复制密码」，装好后主界面有「复制登录信息（地址 · 账号 · 密码）」；WebView 的「设置 → 复制局域网地址」也可复制当前地址，方便其他设备登录 NAS。
+- **下载包复用与存放位置（v0.5.0）**：`LocalBuilder.packageDir()` 优先使用 `Environment.getExternalStoragePublicDirectory(DIRECTORY_DOWNLOADS)/FnPocket/`，无权限时回退 `files/fnos/cache`；`Downloader.download()` 命中哈希校验通过的同名 `.bin` 就直接复用，`LocalBuilder.build()` 在下载前还会用 `Downloader.findExisting()` 在公共目录与私有缓存里先找一遍，命中则跳过下载，直接进入校验/解包。重装、卸载重装（文件还在 Download 里）都不用重新下载 2 GB。
+- **下载预计时间（v0.5.0）**：`MainActivity.estimateEta()` 按 1 秒窗口对速度做 0.7/0.3 滑动平均，状态栏显示「正在下载 fnOS · 45%　893 / 1949 MiB　剩余约 21 分 30 秒」，完成后显示「已完成」。
+- **自适应图标（v0.5.0）**：`res/mipmap-anydpi-v26/ic_launcher.xml`（background `@color/ic_launcher_background` + foreground `@mipmap/ic_launcher_foreground`），前景按 108 dp 画布、图形高约 47 dp 居中，安全区外留足裁切余量；清单增加 `android:roundIcon`。
 - **WebView 版本**：fnOS 1.2 前端使用了可选链等语法，Android System WebView 低于 Chromium 80 会直接报 `SyntaxError` 卡在加载图。`WebUiActivity` 启动时会读 UA 里的 `Chrome/<版本>`，过低就弹窗提示升级或改用系统浏览器打开。
 - **架构**：内置的 PRoot、loader、libtalloc 均为 arm64，x86_64 设备只能体验界面，走不到启动那一步（自检里会标成警告）。
 - **依赖内核的能力不可用**：PRoot 跑在 App 沙盒里，Docker、磁盘管理、硬件转码、SMB 挂载之类需要真实内核或特权的东西拿不到。

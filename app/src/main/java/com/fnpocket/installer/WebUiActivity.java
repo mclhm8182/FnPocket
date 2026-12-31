@@ -80,7 +80,33 @@ public class WebUiActivity extends Activity {
         root.addView(bar);
         root.addView(web, new android.widget.LinearLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.MATCH_PARENT, 0, 1));
-        setContentView(root);
+
+        // WebView 全屏后仍保留一个悬浮“设置”入口：点开可返回 FnPocket 外壳设置（存储/权限/账号/日志），
+        // 不用退到桌面或杀进程；这也是系统之外随时可进的后台面板。
+        android.widget.FrameLayout frame = new android.widget.FrameLayout(this);
+        frame.addView(root, new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+        android.widget.TextView fab = new android.widget.TextView(this);
+        fab.setText("设置");
+        fab.setTextSize(12);
+        fab.setTextColor(Color.WHITE);
+        fab.setGravity(android.view.Gravity.CENTER);
+        fab.setPadding(dp(12), dp(7), dp(12), dp(7));
+        android.graphics.drawable.GradientDrawable fabBg = new android.graphics.drawable.GradientDrawable();
+        fabBg.setColor(0xCC1D4ED8);
+        fabBg.setCornerRadius(dp(18));
+        fab.setBackground(fabBg);
+        fab.setElevation(dp(4));
+        fab.setOnClickListener(v -> showShellMenu());
+        android.widget.FrameLayout.LayoutParams flp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.END | android.view.Gravity.BOTTOM);
+        flp.rightMargin = dp(10);
+        flp.bottomMargin = dp(56);
+        frame.addView(fab, flp);
+        setContentView(frame);
 
         String u = getIntent().getStringExtra(EXTRA_URL);
         if (u == null || u.isEmpty()) u = "http://127.0.0.1:5666";
@@ -162,6 +188,43 @@ public class WebUiActivity extends Activity {
                 + "})();";
         try {
             v.evaluateJavascript(js, null);
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 外壳菜单：返回 FnPocket 设置、刷新页面、复制局域网地址、查看日志。 */
+    private void showShellMenu() {
+        final String[] items = {"返回 FnPocket 设置（存储 · 权限 · 账号）", "刷新页面", "复制局域网地址", "查看运行日志"};
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("FnPocket")
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0:
+                            finish();
+                            break;
+                        case 1:
+                            if (web != null) web.reload();
+                            break;
+                        case 2:
+                            copyLanUrl();
+                            break;
+                        case 3:
+                            startActivity(new android.content.Intent(this, LogActivity.class));
+                            break;
+                    }
+                })
+                .show();
+    }
+
+    private void copyLanUrl() {
+        try {
+            String u = getIntent().getStringExtra(EXTRA_URL);
+            if (u == null || u.isEmpty()) u = web != null ? web.getUrl() : null;
+            if (u == null || u.isEmpty()) u = "http://127.0.0.1:5666";
+            android.content.ClipboardManager cm =
+                    (android.content.ClipboardManager) getSystemService(CLIPBOARD_SERVICE);
+            if (cm != null) cm.setPrimaryClip(android.content.ClipData.newPlainText("fnOS", u));
+            android.widget.Toast.makeText(this, "已复制 " + u, android.widget.Toast.LENGTH_SHORT).show();
         } catch (Exception ignored) {
         }
     }
