@@ -189,6 +189,82 @@ public class LogActivity extends Activity {
         sb.append("\n==== 端口与 HTTP 探测 ====\n");
         sb.append(probePort(5666)).append("\n").append(probePort(5665)).append("\n").append(probePort(5432)).append("\n");
         sb.append(probeHttp(5666)).append("\n").append(probeHttp(5665)).append("\n");
+        // 账号环境：fnOS 的登录密码校验走 Linux 用户体系（usersrv 写 /etc/shadow），
+        // 若容器里连管理员用户都没有，任何账号点登录都会显示“密码错误”
+        sb.append("\n==== 账号环境 ====\n");
+        File passwd = new File(getFilesDir(), "fnos/rootfs/etc/passwd");
+        boolean hasAdmin = false;
+        if (passwd.isFile()) {
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(passwd), "UTF-8"))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    String[] c = line.split(":");
+                    if (c.length >= 7) {
+                        try {
+                            int uid = Integer.parseInt(c[2]);
+                            if (uid >= 1000 && uid < 65000) {
+                                hasAdmin = true;
+                                sb.append("passwd: ").append(line).append("\n");
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        if (!hasAdmin) sb.append("passwd: 没有任何普通用户（uid>=1000），登录必然失败\n");
+        File shadow = new File(getFilesDir(), "fnos/rootfs/etc/shadow");
+        if (shadow.isFile()) {
+            try (java.io.BufferedReader br = new java.io.BufferedReader(
+                    new java.io.InputStreamReader(new java.io.FileInputStream(shadow), "UTF-8"))) {
+                String line;
+                while ((line = br.readLine()) != null) {
+                    String[] c = line.split(":");
+                    if (c.length >= 2) {
+                        try {
+                            // 只比对 passwd 里出现的普通用户，不导出哈希本身
+                            if (!hasAdmin) break;
+                            java.io.BufferedReader pb = new java.io.BufferedReader(
+                                    new java.io.InputStreamReader(new java.io.FileInputStream(passwd), "UTF-8"));
+                            String pl;
+                            boolean match = false;
+                            while ((pl = pb.readLine()) != null) {
+                                String[] pc = pl.split(":");
+                                if (pc.length >= 3 && pc[0].equals(c[0])) {
+                                    int uid = Integer.parseInt(pc[2]);
+                                    if (uid >= 1000 && uid < 65000) match = true;
+                                }
+                            }
+                            pb.close();
+                            if (match) {
+                                String h = c[1];
+                                sb.append("shadow[").append(c[0]).append("]: ")
+                                        .append(h.isEmpty() || h.startsWith("!") || h.startsWith("*")
+                                                ? "锁定/未设置密码(" + h + ")" : "已设置密码(长度" + h.length() + ")")
+                                        .append("\n");
+                            }
+                        } catch (Exception ignored) {
+                        }
+                    }
+                }
+            } catch (Exception ignored) {
+            }
+        }
+        File trimEtc = new File(getFilesDir(), "fnos/rootfs/usr/trim/etc");
+        if (trimEtc.isDirectory()) {
+            String[] etcFiles = trimEtc.list();
+            if (etcFiles != null) {
+                java.util.Arrays.sort(etcFiles);
+                StringBuilder fs = new StringBuilder();
+                for (String nm : etcFiles) {
+                    if (fs.length() > 0) fs.append(", ");
+                    fs.append(nm);
+                }
+                sb.append("usr/trim/etc: ").append(fs).append("\n");
+            }
+        }
         // 进程状态：能直接看出主栈 / PostgreSQL 是活着还是已经退出
         sb.append("\n==== 容器进程 ====\n");
         File rm = new File(getFilesDir(), "fnos/rootfs/.fnpocket-runtime-ver");
