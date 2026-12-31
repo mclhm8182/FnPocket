@@ -96,6 +96,8 @@ FnPocket 对标 [iDroid](https://github.com/tiann/idroid)（iOS）、[Droidmony]
 
 ## 构建与调试（GitHub Actions）
 
+在 Mac 上连红米真机调试的完整步骤见 [docs/MAC-DEV.md](docs/MAC-DEV.md)。
+
 真机链路跑通之前只做**调试构建**，不发布 Release、不打 tag：`.github/workflows/android.yml` 在推送到 `master`/`main` 或手动触发（Actions → Android CI → Run workflow）时，自动跑单元测试并编译 APK，产物挂在对应运行记录的 **Artifacts** 里：
 
 - `FnPocket-debug-apk-<运行号>`：APK，文件名 `FnPocket-v0.6.3-b27-run<N>.apk`，签名沿用手机上的调试签名（见下），可以直接覆盖旧版本安装；
