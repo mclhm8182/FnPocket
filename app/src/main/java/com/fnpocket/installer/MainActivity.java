@@ -58,7 +58,7 @@ public class MainActivity extends Activity {
                 == android.content.res.Configuration.UI_MODE_NIGHT_YES;
         BG = Color.parseColor(night ? "#0F172A" : "#F4F7FB");
         CARD = Color.parseColor(night ? "#1E293B" : "#FFFFFF");
-        STROKE = Color.parseColor(night ? "#334155" : "#E6ECF3");
+        STROKE = Color.parseColor(night ? "#334155" : "#DCE3EC");
         TEXT = Color.parseColor(night ? "#F8FAFC" : "#0F172A");
         SUB = Color.parseColor(night ? "#94A3B8" : "#64748B");
         MUTED = Color.parseColor(night ? "#64748B" : "#94A3B8");
@@ -182,17 +182,71 @@ public class MainActivity extends Activity {
         accCard.addView(sectionTitle("飞牛账户", "用于登录 fnOS 后台"), lp(MP, WC));
 
         userEdit = input("用户名", Prefs.user(this), false);
+        userEdit.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
+                getDrawable(R.drawable.ic_copy), null);
+        userEdit.setCompoundDrawablePadding(dp(10));
+        userEdit.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == android.view.MotionEvent.ACTION_UP
+                    && ev.getX() >= userEdit.getWidth() - userEdit.getPaddingRight() - dp(32)) {
+                copyText("账号", userEdit.getText().toString().trim());
+                return true;
+            }
+            return false;
+        });
         accCard.addView(userEdit, inputLp());
         passEdit = input("密码", Prefs.pass(this), true);
-        accCard.addView(passEdit, inputLp());
+        passEdit.setCompoundDrawablePadding(0);
+        // 密码框右侧两个图标：眼睛（左）与复制（右），复制与账号框的复制图标对齐
+        android.widget.FrameLayout passWrap = new android.widget.FrameLayout(this);
+        passWrap.addView(passEdit, new android.widget.FrameLayout.LayoutParams(MP, dp(44)));
+        android.widget.ImageView eyePass = new android.widget.ImageView(this);
+        eyePass.setImageResource(R.drawable.ic_eye_off);
+        eyePass.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        android.widget.FrameLayout.LayoutParams elp = new android.widget.FrameLayout.LayoutParams(
+                dp(20), dp(20), Gravity.END | Gravity.CENTER_VERTICAL);
+        elp.rightMargin = dp(44);
+        eyePass.setLayoutParams(elp);
+        passWrap.addView(eyePass);
+        android.widget.ImageView copyPass = new android.widget.ImageView(this);
+        copyPass.setImageResource(R.drawable.ic_copy);
+        copyPass.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        android.widget.FrameLayout.LayoutParams cpl = new android.widget.FrameLayout.LayoutParams(
+                dp(20), dp(20), Gravity.END | Gravity.CENTER_VERTICAL);
+        cpl.rightMargin = dp(12);
+        copyPass.setLayoutParams(cpl);
+        passWrap.addView(copyPass);
+        accCard.addView(passWrap, inputLp());
 
-        // 局域网地址与一键复制紧跟账号密码，统一放在「飞牛账户」卡片内
+        final Runnable togglePass = () -> {
+            passVisible = !passVisible;
+            passEdit.setInputType(InputType.TYPE_CLASS_TEXT | (passVisible
+                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            passEdit.setSelection(passEdit.getText().length());
+            eyePass.setImageResource(passVisible ? R.drawable.ic_eye : R.drawable.ic_eye_off);
+        };
+        eyePass.setOnClickListener(v -> togglePass.run());
+        copyPass.setOnClickListener(v -> copyText("密码", passEdit.getText().toString()));
+
+        // 「随机生成密码」放在局域网 IP 行之上，左边缘与输入框文字对齐
+        LinearLayout passRow = new LinearLayout(this);
+        passRow.setOrientation(LinearLayout.HORIZONTAL);
+        passRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView gen = linkButton("随机生成密码");
+        gen.setTextSize(13);
+        gen.setPadding(dp(4), dp(6), dp(8), dp(6));
+        passRow.addView(gen);
+        LinearLayout.LayoutParams prlp = lp(MP, WC);
+        prlp.topMargin = dp(6);
+        accCard.addView(passRow, prlp);
+
+        // 局域网 IP 与一键复制紧跟其后，统一在「飞牛账户」卡片内
         LinearLayout lanRow = new LinearLayout(this);
         lanRow.setOrientation(LinearLayout.HORIZONTAL);
         lanRow.setGravity(Gravity.CENTER_VERTICAL);
-        lanRow.setPadding(dp(2), dp(8), dp(2), dp(2));
+        lanRow.setPadding(dp(3), 0, 0, dp(2));
         lanView = new TextView(this);
-        lanView.setTextSize(12);
+        lanView.setTextSize(13);
         lanView.setTextColor(ACCENT);
         lanView.setSingleLine(true);
         lanView.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -206,55 +260,11 @@ public class MainActivity extends Activity {
         lanRow.addView(btnCopyLogin, lp(WC, WC));
         accCard.addView(lanRow, lp(MP, WC));
 
-        LinearLayout passRow = new LinearLayout(this);
-        passRow.setOrientation(LinearLayout.HORIZONTAL);
-        passRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView gen = linkButton("随机生成");
-        passRow.addView(gen);
-        // 密码框右侧眼睛图标：点击切换明文/密文，与下方「显示密码」保持同步
-        final Runnable togglePass = () -> {
-            passVisible = !passVisible;
-            passEdit.setInputType(InputType.TYPE_CLASS_TEXT | (passVisible
-                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            passEdit.setSelection(passEdit.getText().length());
-            passEdit.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
-                    getDrawable(passVisible ? R.drawable.ic_eye : R.drawable.ic_eye_off), null);
-        };
-        passEdit.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
-                getDrawable(R.drawable.ic_eye_off), null);
-        passEdit.setCompoundDrawablePadding(dp(10));
-        passEdit.setOnTouchListener((v, ev) -> {
-            if (ev.getAction() == android.view.MotionEvent.ACTION_UP
-                    && ev.getX() >= passEdit.getWidth() - passEdit.getPaddingRight() - dp(32)) {
-                togglePass.run();
-                return true;
-            }
-            return false;
-        });
-        LinearLayout.LayoutParams prlp = lp(MP, WC);
-        prlp.topMargin = dp(4);
-        accCard.addView(passRow, prlp);
-
-        // 复制按钮：其他设备/浏览器登录 NAS 时直接粘贴账号密码
-        LinearLayout copyRow = new LinearLayout(this);
-        copyRow.setOrientation(LinearLayout.HORIZONTAL);
-        copyRow.setGravity(Gravity.CENTER_VERTICAL);
-        TextView copyUser = linkButton("复制账号");
-        TextView copyPass = linkButton("复制密码");
-        copyRow.addView(copyUser);
-        copyRow.addView(copyPass);
-        accCard.addView(copyRow, lp(MP, WC));
-        copyUser.setOnClickListener(v ->
-                copyText("账号", userEdit.getText().toString().trim()));
-        copyPass.setOnClickListener(v ->
-                copyText("密码", passEdit.getText().toString()));
-
         TextView accHint = new TextView(this);
         accHint.setText("进入后台时自动填入账号密码");
         accHint.setTextSize(11);
         accHint.setTextColor(MUTED);
-        accHint.setPadding(dp(2), dp(6), 0, 0);
+        accHint.setPadding(dp(4), dp(6), 0, 0);
         accCard.addView(accHint, lp(MP, WC));
         root.addView(accCard, cardLp());
 
@@ -440,35 +450,32 @@ public class MainActivity extends Activity {
         flp.topMargin = dp(6);
         root.addView(foot, flp);
 
-        // 底部版本与项目仓库：官方 GitHub 图标 + 蓝色可点链接
-        View footDivider = new View(this);
-        footDivider.setBackgroundColor(STROKE);
-        LinearLayout.LayoutParams fdLp = lp(MP, dp(1));
-        fdLp.topMargin = dp(18);
-        root.addView(footDivider, fdLp);
-
-        LinearLayout footInfo = new LinearLayout(this);
+        // 底部版本与项目仓库：与上方模块一致的卡片容器
+        LinearLayout footInfo = card(null);
         footInfo.setOrientation(LinearLayout.HORIZONTAL);
         footInfo.setGravity(Gravity.CENTER_VERTICAL);
-        footInfo.setPadding(dp(4), dp(12), dp(4), dp(6));
+        LinearLayout.LayoutParams fiLp = lp(MP, WC);
+        fiLp.topMargin = dp(10);
+        root.addView(footInfo, fiLp);
+        footInfo.setPadding(dp(16), dp(6), dp(16), dp(6));
         TextView verText = new TextView(this);
-        verText.setText("FnPocket v" + BuildConfig.VERSION_NAME);
-        verText.setTextSize(12);
-        verText.setTextColor(SUB);
+        verText.setText("版本 " + BuildConfig.VERSION_NAME);
+        verText.setTextSize(14);
+        verText.setTextColor(TEXT);
         footInfo.addView(verText, new LinearLayout.LayoutParams(0, WC, 1f));
 
         String repoUrl = "https://github.com/mclhm8182/FnPocket";
         LinearLayout repo = new LinearLayout(this);
         repo.setOrientation(LinearLayout.HORIZONTAL);
         repo.setGravity(Gravity.CENTER_VERTICAL);
-        repo.setPadding(dp(10), dp(6), dp(4), dp(6));
+        repo.setPadding(dp(10), dp(6), dp(2), dp(6));
         android.widget.ImageView ghIcon = new android.widget.ImageView(this);
         ghIcon.setImageResource(R.drawable.ic_github);
         ghIcon.setColorFilter(TEXT);
         repo.addView(ghIcon, lp(WC, WC));
         TextView repoLink = new TextView(this);
         repoLink.setText("GitHub 仓库");
-        repoLink.setTextSize(13);
+        repoLink.setTextSize(14);
         repoLink.setTextColor(TEXT);
         repoLink.setPadding(dp(6), 0, 0, 0);
         repo.addView(repoLink, lp(WC, WC));
@@ -479,14 +486,16 @@ public class MainActivity extends Activity {
             }
         });
         footInfo.addView(repo, lp(WC, WC));
-        root.addView(footInfo, lp(MP, WC));
 
         btnMain.setOnClickListener(v -> startInstall(null));
         btnLocal.setOnClickListener(v -> pickLocalPackage());
         btnLog.setOnClickListener(v -> startActivity(new Intent(this, LogActivity.class)));
 
         // 已安装且用户没有手动关闭过时，启动/更新 APK 自动恢复常驻保活
-        if (LocalBuilder.isBuilt(this) && Prefs.keepAlive(this)) FnService.start(this);
+        if (LocalBuilder.isBuilt(this) && Prefs.keepAlive(this)) {
+            FnService.start(this);
+            ui.postDelayed(this::refreshPermRows, 800);
+        }
         runProbe();
     }
 
@@ -494,6 +503,7 @@ public class MainActivity extends Activity {
     protected void onResume() {
         super.onResume();
         refreshPermRows();
+        ui.postDelayed(this::refreshPermRows, 800);
         if (!busy) refreshDone();
     }
 
@@ -536,8 +546,7 @@ public class MainActivity extends Activity {
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
         ll.setPadding(dp(16), dp(16), dp(16), dp(16));
-        ll.setBackground(roundedStroke(bg == null ? CARD : bg, STROKE, dp(18)));
-        ll.setElevation(dp(1));
+        ll.setBackground(rounded(bg == null ? CARD : bg, dp(18)));
         return ll;
     }
 

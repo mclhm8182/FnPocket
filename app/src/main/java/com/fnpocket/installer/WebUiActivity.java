@@ -498,7 +498,6 @@ public class WebUiActivity extends Activity {
         android.graphics.drawable.GradientDrawable cardBg = new android.graphics.drawable.GradientDrawable();
         cardBg.setColor(Color.WHITE);
         cardBg.setCornerRadius(dp(20));
-        cardBg.setStroke(dp(1), C_STROKE);
         card.setBackground(cardBg);
         card.setElevation(dp(2));
         int padX = dp(28);
@@ -668,7 +667,7 @@ public class WebUiActivity extends Activity {
         }
     }
 
-    /** 外壳菜单：统一风格的底部弹出面板，四项功能齐全 */
+    /** 外壳菜单：无标题、圆角底部面板，四项等距排列 + 细分割线 */
     private void showShellMenu() {
         final android.app.Dialog sheet = new android.app.Dialog(this,
                 night ? android.R.style.Theme_DeviceDefault_Dialog_NoActionBar
@@ -678,18 +677,8 @@ public class WebUiActivity extends Activity {
         android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
         bg.setColor(C_CARD);
         bg.setCornerRadius(dp(20));
-        bg.setStroke(dp(1), C_STROKE);
         box.setBackground(bg);
-        box.setPadding(dp(18), dp(16), dp(18), dp(10));
-
-        TextView head = new android.widget.TextView(this);
-        head.setText("FnPocket");
-        head.setTextSize(13);
-        head.setTextColor(C_HINT);
-        head.setPadding(dp(6), dp(2), dp(6), dp(12));
-        box.addView(head, new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+        box.setPadding(dp(6), dp(8), dp(6), dp(8));
 
         final String[] items = {"返回 FnPocket 设置", "刷新页面", "复制局域网地址", "查看运行日志"};
         final Runnable[] acts = {
@@ -700,19 +689,32 @@ public class WebUiActivity extends Activity {
         };
         for (int i = 0; i < items.length; i++) {
             final Runnable act = acts[i];
-            TextView item = new android.widget.TextView(this);
-            item.setText(items[i]);
-            item.setTextSize(15);
-            item.setTextColor(C_TITLE);
-            item.setPadding(dp(6), dp(14), dp(6), dp(14));
-            item.setOnClickListener(v -> { sheet.dismiss(); act.run(); });
-            box.addView(item, new android.widget.LinearLayout.LayoutParams(
-                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
-                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+            android.widget.LinearLayout row = new android.widget.LinearLayout(this);
+            row.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+            row.setGravity(android.view.Gravity.CENTER_VERTICAL);
+            row.setPadding(dp(18), dp(15), dp(18), dp(15));
+            android.graphics.drawable.GradientDrawable dot = new android.graphics.drawable.GradientDrawable();
+            dot.setColor(Color.parseColor(night ? "#60A5FA" : "#2563EB"));
+            dot.setCornerRadius(dp(4));
+            View mark = new View(this);
+            mark.setBackground(dot);
+            row.addView(mark, new android.widget.LinearLayout.LayoutParams(dp(8), dp(8)));
+            android.widget.TextView label = new android.widget.TextView(this);
+            label.setText(items[i]);
+            label.setTextSize(15);
+            label.setTextColor(C_TITLE);
+            android.widget.LinearLayout.LayoutParams llp = new android.widget.LinearLayout.LayoutParams(WC, WC);
+            llp.leftMargin = dp(14);
+            row.addView(label, llp);
+            row.setOnClickListener(v -> { sheet.dismiss(); act.run(); });
+            box.addView(row, new android.widget.LinearLayout.LayoutParams(MP, WC));
             if (i < items.length - 1) {
                 View sep = new View(this);
                 sep.setBackgroundColor(C_STROKE);
-                box.addView(sep, new LinearLayout.LayoutParams(MP, dp(1)));
+                android.widget.LinearLayout.LayoutParams slp = new android.widget.LinearLayout.LayoutParams(
+                        MP, dp(1));
+                slp.leftMargin = dp(40);
+                box.addView(sep, slp);
             }
         }
         sheet.setContentView(box);
@@ -720,7 +722,7 @@ public class WebUiActivity extends Activity {
         if (w != null) {
             w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
             android.view.WindowManager.LayoutParams lp = w.getAttributes();
-            lp.width = dp(320);
+            lp.width = dp(310);
             lp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
             lp.y = dp(76);
             w.setAttributes(lp);
