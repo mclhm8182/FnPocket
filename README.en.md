@@ -22,7 +22,7 @@
 
 FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hundred-KB APK, tap once, and it downloads the official root filesystem from fn's server, unpacks it on the device, and starts it under a bundled PRoot user-space runtime — desktop, storage and file manager all work.
 
-> **Works on real hardware — on one phone so far.** As of v0.7.58, a Redmi Note 5 Pro (Android 17, arm64) finishes download, verification, unpacking and boot, signs in to the fnOS desktop, shows storage, and browses phone storage in the file manager. No other phone has been tested; incomplete hardware info, app-center cloud install failures and downloads to other devices are listed under "Status by feature". A learning project only; do not store important data in it.
+> **Works on real hardware — on one phone so far.** As of v0.7.58, a Redmi Note 5 Pro (Android 17, arm64) finishes download, verification, unpacking and boot, signs in to the fnOS desktop, shows storage, and browses phone storage in the file manager. No other phone has been tested; the wrong Wi-Fi port type, app-center cloud install failures and downloads to other devices are listed under "Status by feature". A learning project only; do not store important data in it.
 
 ## Screenshots
 
@@ -49,7 +49,7 @@ Screenshots come from the dev setup (official rootfs under qemu) and the real ph
 
 - **Docker, hardware transcoding, real disk management.** PRoot is a user-space runtime with no kernel mounts or hardware passthrough; storage is a directory volume whose size is a quota, so "create storage pool" (LVM/mkfs) does not work — a default volume is pre-created.
 - **App-center cloud install.** The page opens and lists apps fine, but installing from the cloud fails with `code 20001` (storage unavailable); local `.fpk` install is untested.
-- **Incomplete hardware info.** Since 0.7.58 CPU and memory show real values in the performance bars; device name and device ID are still missing (Android has no DMI), and Wi-Fi is shown as a wired port.
+- **Wi-Fi type is wrong.** The phone's real wireless NIC shows up as a wired port; since 0.7.58 CPU, memory, device name and device ID all display correctly.
 - **Downloading files to other devices fails.** The file manager browses and shows phone storage, but downloading a file to a computer or another phone fails; not fixed.
 - **Daily driver.** Tested on one Redmi Note 5 Pro only, and 4 GB phones are a tight fit; do not store important data in it.
 
@@ -74,7 +74,7 @@ Early features were verified by booting the official rootfs under qemu-aarch64 o
 | **Storage** | Works | Directory volume, capacity from the slider's quota, resizable |
 | **File manager (browsing)** | Works | Includes phone storage (requires "All files access"); photos and downloads visible |
 | **LAN access** | Works | `http://<phone-ip>:5666`, same backend as the in-app WebView |
-| **Hardware info** | Partly works | Since 0.7.58 CPU and memory are real values; device name and ID still missing; Wi-Fi shown as a wired port |
+| **Hardware info** | Mostly works | Since 0.7.58 CPU and memory are real values, device name and ID display fine; Wi-Fi still shows as a wired port |
 | **App center** | Partly works | Page and list load fine; cloud install fails with `code 20001` (storage unavailable); local `.fpk` untested |
 | **Downloading files to other devices** | Not working (to fix) | Download fails in the browser |
 | **Docker, hardware transcoding, LVM disk management** | Not supported | PRoot has no kernel mounts or hardware passthrough |
