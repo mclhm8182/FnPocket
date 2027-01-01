@@ -87,7 +87,7 @@ The in-app setup guide checks these automatically, and failed checks say what is
 | --- | --- |
 | **Processor** | arm64-v8a (64-bit ARM). On x86_64 only the UI runs |
 | **System** | Android 8.0 or later (API 26) |
-| **Kernel** | Linux 4.x or later (advisory only) |
+| **Kernel** | Linux 4.x or later (advisory; below 4 warns, untested) |
 | **Memory** | 3 GiB minimum, 4 GiB or more recommended |
 | **Free storage** | System package ~2.0 GiB + unpacked ~6 GiB, plus the reserved quota picked on the slider (8 GB by default) |
 | **Battery** | Charging or at least 50% (advisory only) |
