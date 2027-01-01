@@ -69,6 +69,15 @@ android {
         shaders false
         viewBinding false
     }
+
+    // 输出文件统一命名为 FnPocket-v<版本>.apk，不用默认的 app-release.apk
+    applicationVariants.all { variant ->
+        variant.outputs.all {
+            outputFileName = variant.buildType.name == 'release'
+                    ? "FnPocket-v${variant.versionName}.apk"
+                    : "FnPocket-v${variant.versionName}-debug.apk"
+        }
+    }
 }
 
 dependencies {
