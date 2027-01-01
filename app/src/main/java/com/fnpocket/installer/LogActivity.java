@@ -47,9 +47,9 @@ public class LogActivity extends Activity {
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button refresh = smallButton("刷新");
-        Button export = smallButton("导出并分享");
-        Button clear = smallButton("清空");
+        TextView refresh = smallButton("刷新");
+        TextView export = smallButton("导出并分享");
+        TextView clear = smallButton("清空");
         bar.addView(refresh, new LinearLayout.LayoutParams(0, WC, 1));
         spacer(bar, dp(8));
         bar.addView(export, new LinearLayout.LayoutParams(0, WC, 1.4f));
@@ -61,7 +61,6 @@ public class LogActivity extends Activity {
         GradientDrawable card = new GradientDrawable();
         card.setColor(C_CARD);
         card.setCornerRadius(dp(18));
-        card.setStroke(dp(1), C_STROKE);
         scroll.setBackground(card);
         body = new TextView(this);
         body.setTextSize(11);
@@ -656,14 +655,17 @@ public class LogActivity extends Activity {
         }
     }
 
-    private Button smallButton(String label) {
-        Button b = new Button(this);
+    private TextView smallButton(String label) {
+        TextView b = new TextView(this);
+        b.setClickable(true);
+        b.setGravity(Gravity.CENTER);
         b.setText(label);
-        b.setTextSize(13);
-        b.setTextColor(C_BTN_TEXT);
+        b.setTextSize(14);
+        b.setTextColor(C_TEXT);
+        b.setTypeface(Typeface.DEFAULT);
         b.setAllCaps(false);
-        b.setPadding(dp(8), dp(10), dp(8), dp(10));
-        b.setBackground(rounded(C_BTN_BG, dp(14)));
+        b.setPadding(dp(8), dp(12), dp(8), dp(12));
+        b.setBackground(rounded(C_CARD, dp(18)));
         return b;
     }
 

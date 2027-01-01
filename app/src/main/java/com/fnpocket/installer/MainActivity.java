@@ -138,8 +138,15 @@ public class MainActivity extends Activity {
         hero.setOrientation(LinearLayout.VERTICAL);
         hero.setGravity(Gravity.CENTER_HORIZONTAL);
         hero.setPadding(0, dp(10), 0, dp(20));
-        android.widget.ImageView appIcon = new android.widget.ImageView(this);
-        appIcon.setImageResource(R.mipmap.ic_launcher);
+        android.widget.FrameLayout appIcon = new android.widget.FrameLayout(this);
+        GradientDrawable iconBg = new GradientDrawable();
+        iconBg.setColor(Color.parseColor("#1D4ED8"));
+        iconBg.setCornerRadius(dp(18));
+        appIcon.setBackground(iconBg);
+        android.widget.ImageView iconFg = new android.widget.ImageView(this);
+        iconFg.setImageResource(R.mipmap.ic_launcher_foreground);
+        iconFg.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        appIcon.addView(iconFg, lp(MP, MP));
         hero.addView(appIcon, lp(dp(62), dp(62)));
         TextView title = new TextView(this);
         title.setText("FnPocket");
@@ -459,6 +466,8 @@ public class MainActivity extends Activity {
 
         // 主按钮
         btnMain = primaryButton("一键安装 fnOS");
+        btnMain.setBackground(rounded(CARD, dp(18)));
+        btnMain.setTextColor(TEXT);
         btnMain.setEnabled(false);
         btnMain.setAlpha(0.5f);
         root.addView(btnMain, lp(MP, WC));
@@ -682,7 +691,7 @@ public class MainActivity extends Activity {
     private void setStatus(String s, int color) {
         statusText.setText(s);
         boolean ready = done && color == OK;
-        statusCard.setBackground(rounded(ready ? BTN_GREEN : HERO_BG, dp(18)));
+        statusCard.setBackground(rounded(ready ? BTN_BLUE : HERO_BG, dp(18)));
         statusText.setTextColor(ready ? Color.WHITE
                 : (color == WARN ? WARN : HERO_TEXT));
         statusCard.setClickable(done);

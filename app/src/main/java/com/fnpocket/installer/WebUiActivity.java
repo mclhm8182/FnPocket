@@ -510,9 +510,15 @@ public class WebUiActivity extends Activity {
         cardLp.setMargins(side, 0, side, 0);
         frameRoot.addView(card, cardLp);
 
-        android.widget.ImageView badge = new android.widget.ImageView(this);
-        badge.setImageResource(R.mipmap.ic_launcher);
-        badge.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        android.widget.FrameLayout badge = new android.widget.FrameLayout(this);
+        android.graphics.drawable.GradientDrawable iconBg = new android.graphics.drawable.GradientDrawable();
+        iconBg.setColor(Color.parseColor("#1D4ED8"));
+        iconBg.setCornerRadius(dp(16));
+        badge.setBackground(iconBg);
+        android.widget.ImageView iconFg = new android.widget.ImageView(this);
+        iconFg.setImageResource(R.mipmap.ic_launcher_foreground);
+        iconFg.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        badge.addView(iconFg, new android.widget.FrameLayout.LayoutParams(MP, MP));
         android.widget.LinearLayout.LayoutParams badgeLp = new android.widget.LinearLayout.LayoutParams(dp(56), dp(56));
         badgeLp.bottomMargin = dp(14);
         card.addView(badge, badgeLp);
