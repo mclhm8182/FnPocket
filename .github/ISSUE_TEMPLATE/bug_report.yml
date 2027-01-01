@@ -1,0 +1,73 @@
+name: 真机问题反馈
+description: 安装、启动、登录或某个功能在真机上不工作
+title: "[Bug] "
+labels: ["bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        目前只在一台红米 Note 5 Pro（Android 17）上验证过，其它机型能装但不保证跑得起来。日志是最有用的线索：在 App 里点「查看日志 → 导出并分享」，把导出的文件直接拖进下面的日志栏。
+
+  - type: input
+    id: device
+    attributes:
+      label: 手机型号
+      placeholder: 例：红米 Note 5 Pro（whyred）
+    validations:
+      required: true
+
+  - type: input
+    id: android
+    attributes:
+      label: Android 版本
+      placeholder: 例：Android 17（系统设置 → 关于手机）
+    validations:
+      required: true
+
+  - type: input
+    id: version
+    attributes:
+      label: FnPocket 版本
+      placeholder: 例：v0.7.58（versionCode 92），App 里或 Releases 页可看到
+    validations:
+      required: true
+
+  - type: dropdown
+    id: stage
+    attributes:
+      label: 卡在哪一步
+      options:
+        - 安装 APK / 覆盖安装失败
+        - 设备检查不通过
+        - 下载或校验系统包
+        - 解包 / 启动容器
+        - 登录进桌面
+        - 桌面里某个功能（请写明是哪个）
+        - 其他
+    validations:
+      required: true
+
+  - type: textarea
+    id: what
+    attributes:
+      label: 发生了什么
+      description: 点了哪里、看到什么提示
+      placeholder: 点「一键安装」后停在「启动容器」，等 5 分钟没进展……
+    validations:
+      required: true
+
+  - type: textarea
+    id: logs
+    attributes:
+      label: 导出的日志
+      description: App 内「查看日志 → 导出并分享」，把文件拖到这里。没有日志的反馈很难定位问题
+    validations:
+      required: true
+
+  - type: checkboxes
+    id: extra
+    attributes:
+      label: 补充
+      options:
+        - label: 装的是 Releases 页的 APK，不是自己编译的
+        - label: 干净安装（卸载重装）也一样

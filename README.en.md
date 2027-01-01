@@ -20,9 +20,9 @@
 
 ---
 
-FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hundred-KB APK, tap once, and it downloads the official root filesystem from fn's server, unpacks it on the device, and starts it under a bundled PRoot user-space runtime — desktop, storage, file manager and app center included.
+FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hundred-KB APK, tap once, and it downloads the official root filesystem from fn's server, unpacks it on the device, and starts it under a bundled PRoot user-space runtime — desktop, storage and file manager all work.
 
-> **Work in progress.** The desktop, storage, files and app center were verified by booting the official rootfs under x86_64 + qemu-aarch64; the login path is still being debugged on a real Redmi Note 5 Pro. Until it works end to end, only debug builds are published — no releases.
+> **Works on real hardware — on one phone so far.** As of v0.7.58, a Redmi Note 5 Pro (Android 17, arm64) finishes download, verification, unpacking and boot, signs in to the fnOS desktop, shows storage, and browses phone storage in the file manager. No other phone has been tested; hardware info, app center and downloads to other devices still have issues — see "Status by feature". A learning project only; do not store important data in it.
 
 ## Screenshots
 
@@ -33,9 +33,9 @@ FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hun
 | <img src="docs/screenshots/21-fnos-desktop.png" width="420"> | **fnOS desktop (in the container)** — the desktop you land on after install |
 | <img src="docs/screenshots/26-fnos-storage.png" width="420"> | **Storage (in the container)** — the volume size is the 8 GB picked on the slider |
 | <img src="docs/screenshots/27-fnos-files.png" width="420"> | **File manager (in the container)** — with the phone's photos and downloads mounted under Phone storage |
-| <img src="docs/screenshots/30-fnos-appcenter.png" width="420"> | **App center (in the container)** — official and community apps, plus manual `.fpk` install |
+| <img src="docs/screenshots/28-fnos-phone-files.png" width="420"> | **Phone storage (in the container)** — the phone's photos and downloads folder right inside the file manager |
 
-More in [docs/screenshots](docs/screenshots).
+Screenshots come from the dev setup (official rootfs under qemu) and the real phone's app UI, to show the shape of things; what actually works on hardware today is the status table above. More in [docs/screenshots](docs/screenshots).
 
 ## What it can do
 
@@ -43,14 +43,15 @@ More in [docs/screenshots](docs/screenshots).
 - **A few hundred KB download.** The OS is not in the package: on first run it fetches `TRIMFS.TGZ` from fn's official server by fixed byte range (1.95 GiB, resumable, MD5 checked), so the full ISO is not needed. A local image can be imported instead.
 - **A working NAS when it's done.** The built-in WebView opens the fnOS desktop with the account filled in; other devices on the same LAN can sign in at `http://<phone-ip>:5666`.
 - **Storage set by a slider.** 4 GB up to 4/8/16/32 GB tiers (larger phones get more tiers), resizable at any time. Grant "All files access" and the phone's photos and downloads appear under File Manager → Phone storage.
-- **App center.** Official and community fnOS apps install normally, and `.fpk` files can be installed from the phone's storage (FnVista was installed this way to replace the desktop wallpaper).
 - **A settings panel outside the OS.** Coming back to the app gives you device checks, permissions, storage size, the LAN address, and one-tap log export.
 
 ## Not supported yet
 
 - **Docker, hardware transcoding, real disk management.** PRoot is a user-space runtime with no kernel mounts or hardware passthrough; storage is a directory volume whose size is a quota, so "create storage pool" (LVM/mkfs) does not work — a default volume is pre-created.
-- **Daily driver.** Still in bring-up; login is being verified on hardware, and 4 GB phones are a tight fit.
-- A few calls that expect a real block device or network probing return errors. Desktop, settings, storage, files and app center are unaffected.
+- **App center.** Tapping it on a real phone still shows "failed to load"; 0.7.58 filled in volume metadata and install plumbing but this has not been confirmed on hardware.
+- **Incomplete hardware info.** CPU, memory, device name and device ID are blank or missing in the control panel (Android has no DMI), and Wi-Fi is shown as a wired port. 0.7.58 fixed the CPU / RAM readout; awaiting confirmation.
+- **Downloading files to other devices fails.** The file manager browses and shows phone storage, but downloading a file to a computer or another phone fails; not fixed.
+- **Daily driver.** Tested on one Redmi Note 5 Pro only, and 4 GB phones are a tight fit; do not store important data in it.
 
 ## How it works
 
@@ -63,18 +64,20 @@ Phones and fn's NAS are both arm64, so only the kernel layer is replaced: PRoot 
 
 ## Status by feature
 
-Everything except the login path was verified by booting the official rootfs on an x86_64 host under qemu-aarch64; the full install path on real hardware (Redmi Note 5 Pro) is still being brought up.
+Early features were verified by booting the official rootfs under qemu-aarch64 on an x86_64 host; from v0.7.23 on, the table below follows real Redmi Note 5 Pro results, with unconfirmed items marked "to be confirmed".
 
 | Feature | Status | Notes |
 | --- | --- | --- |
-| **Desktop and settings** | Works | fnOS desktop, control panel, personal settings, hardware info, resource monitor |
+| **System install (download / verify / unpack / start)** | Works | On hardware: 1.95 GiB range download, MD5 check, bundled tar extractor, container start |
+| **Signing in to the desktop** | Works | Since v0.7.23: admin primary group 1001, `$1$` password hash, a local TFA UDS service to get around only-allow-root under PRoot |
+| **Desktop and settings** | Works | fnOS desktop, control panel, personal settings; some panels are blank, see below |
 | **Storage** | Works | Directory volume, capacity from the slider's quota, resizable |
-| **File manager** | Works | Includes phone storage (requires "All files access") |
-| **App center** | Works | Official and community apps; manual `.fpk` install (FnVista tested) |
+| **File manager (browsing)** | Works | Includes phone storage (requires "All files access"); photos and downloads visible |
 | **LAN access** | Works | `http://<phone-ip>:5666`, same backend as the in-app WebView |
-| **System install (download / verify / unpack)** | In bring-up | Download, MD5 check and the bundled tar extractor pass on hardware; the full boot chain is being verified |
-| **Signing in to the desktop** | In bring-up | Since v0.6.5 the admin account is written by the app before the container starts (Java-computed `$6$` hash) instead of useradd/chpasswd inside PRoot; awaiting hardware confirmation |
-| **Docker, hardware transcoding, real disk management** | Not supported | PRoot has no kernel mounts or hardware passthrough |
+| **Hardware info** | Partial / to be confirmed | CPU, memory, device name and ID unreadable; Wi-Fi shown as a wired port. 0.7.58 fixed CPU / RAM; awaiting confirmation |
+| **App center** | Not working (to fix) | "Failed to load" on hardware; 0.7.58 changed volume metadata, awaiting confirmation |
+| **Downloading files to other devices** | Not working (to fix) | Download fails in the browser |
+| **Docker, hardware transcoding, LVM disk management** | Not supported | PRoot has no kernel mounts or hardware passthrough |
 
 ## Requirements
 
@@ -92,7 +95,7 @@ The in-app setup guide checks these automatically, and failed checks say what is
 
 ## Getting started
 
-1. Download [releases/FnPocket-v0.6.5.apk](releases/FnPocket-v0.6.5.apk), install it and open it (Android 8.0+, arm64-v8a).
+1. Grab the latest APK from [Releases](https://github.com/mclhm8182/FnPocket/releases) (currently `v0.7.58`), install it and open it (Android 8.0+, arm64-v8a). APKs ship only as release assets, not in the source tree.
 2. Follow the three steps on the welcome screen:
    - **Check device:** processor, system version, kernel, memory, storage, battery.
    - **Account and storage:** the fnOS account (user `admin`, a random 12-character password, copyable), a storage size on the slider, and the permission rows turned green.
@@ -116,7 +119,7 @@ export FNPOCKET_KEY_PASSWORD='<from your password manager>'
 
 The keystore password is not stored in any repository file; Gradle fails at configuration time if these two variables are missing.
 
-[.github/workflows/android.yml](.github/workflows/android.yml) runs the unit tests and builds the APK on every push, uploading it as a workflow artifact. The signing key is not in the repo: it lives in the Actions secret `FNPOCKET_KEYSTORE_B64` (base64 of `fnpocket-release.jks`) and is restored before the build so artifacts install over an existing copy. The password is injected separately through the `FNPOCKET_STORE_PASSWORD` / `FNPOCKET_KEY_PASSWORD` secrets; the build fails until they are configured. Steps for debugging on a real Redmi phone from a Mac are in [docs/MAC-DEV.md](docs/MAC-DEV.md).
+[.github/workflows/android.yml](.github/workflows/android.yml) runs the unit tests and builds the APK on every push, uploading it as a workflow artifact. The signing key is not in the repo: it lives in the Actions secret `FNPOCKET_KEYSTORE_B64` (base64 of `fnpocket-release.jks`) and is restored before the build; the password is injected separately through the `FNPOCKET_STORE_PASSWORD` / `FNPOCKET_KEY_PASSWORD` secrets (never in the repo). With all three configured the artifact is release-signed and installs over an existing release build; without a keystore the build falls back to debug signing (installs, but cannot upgrade a release build); with a keystore but no passwords Gradle fails at configuration time. Steps for debugging on a real Redmi phone from a Mac are in [docs/MAC-DEV.md](docs/MAC-DEV.md).
 
 ## Documentation
 
@@ -134,7 +137,7 @@ Layout:
 FnPocket/
 ├── app/                  # Android wizard installer (Gradle, no third-party deps)
 │   └── src/main/assets/  # manifest.json, devices.json, fnpocket/ (compat shims, init script, fake NM, storage bridge)
-├── releases/             # signed APKs
+├── releases/             # historical APKs (v0.6.x and earlier); new builds ship on the Releases page only
 ├── scripts/              # optional advanced path: native partition flashing and device checks
 ├── devices/              # device profiles (whyred / alioth)
 └── docs/                 # app notes, porting guide, Mac guide, screenshots
@@ -152,6 +155,8 @@ FnPocket/
 FnPocket is an independent community project, not affiliated with or endorsed by fn or Xiaomi. fnOS and fn are trademarks of fn; Android is a trademark of Google LLC.
 
 This repository contains no fnOS system image and no proprietary components of it: the root filesystem is downloaded from fn's official servers on first run, and complying with fn's license is up to you.
+
+The code is provided as is, without warranty of any kind. PRoot is a user-space runtime with real compatibility and stability limits — do not keep important data or your only copy in it.
 
 ## License
 

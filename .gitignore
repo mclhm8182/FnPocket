@@ -26,3 +26,7 @@ __pycache__/
 tmp/
 *.log
 .DS_Store
+
+# 安装包只走 Release 附件，不再入库
+releases/*.apk
+!releases/.gitkeep

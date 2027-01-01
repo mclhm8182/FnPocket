@@ -1,6 +1,6 @@
 # FnPocket App
 
-向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，签名 APK 为 `releases/FnPocket-v0.6.5.apk`（约 470 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥、PRoot 运行时与 Java 解包器）。
+向导式一键安装器，最低 **Android 8.0（API 26）**，无第三方 Java 依赖，内置 PRoot 用户态运行时，安装包只发在 [Releases](https://github.com/mclhm8182/FnPocket/releases) 页（当前 `v0.7.58`，约 490 KB，含兼容层、服务守护、假 NetworkManager、存储元数据桥、PRoot 运行时与 Java 解包器）。
 
 ## 使用流程
 

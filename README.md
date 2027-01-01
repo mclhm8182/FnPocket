@@ -20,9 +20,9 @@
 
 ---
 
-FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手机上。装一个几百 KB 的 APK，点一下，它自己从飞牛官方源下载系统根文件系统，在手机上解包，再交给内置的 PRoot 用户态运行时拉起来——桌面、存储空间、文件管理、应用中心都在。
+FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手机上。装一个几百 KB 的 APK，点一下，它自己从飞牛官方源下载系统根文件系统，在手机上解包，再交给内置的 PRoot 用户态运行时拉起来——桌面、存储空间、文件管理都能用。
 
-> **开发中。** 桌面、存储、文件与应用中心是在 x86_64 + qemu-aarch64 下拉起官方 rootfs 验证通过的，真机（红米 Note 5 Pro）的登录链路仍在联调。真机全流程跑通之前只出调试构建，不发 Release。
+> **已在真机上走通，但只验证过一台手机。** 截至 v0.7.58，红米 Note 5 Pro（Android 17，arm64）能完成下载、校验、解包、启动并登录进 fnOS 桌面，能看存储、能在文件管理里浏览手机存储。其它机型未验证；硬件信息、应用中心、向其它设备下载文件等仍有问题，见「各项功能到哪一步了」。本项目仅供学习研究，不建议存放重要数据。
 
 ## 截图
 
@@ -33,9 +33,9 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 | <img src="docs/screenshots/21-fnos-desktop.png" width="420"> | **fnOS 桌面（容器内）** — 装好后进入的飞牛桌面 |
 | <img src="docs/screenshots/26-fnos-storage.png" width="420"> | **存储空间（容器内）** — 卷容量就是安装前滑块选的 8 GB |
 | <img src="docs/screenshots/27-fnos-files.png" width="420"> | **文件管理（容器内）** — 含挂进「手机存储」的相册与下载目录 |
-| <img src="docs/screenshots/30-fnos-appcenter.png" width="420"> | **应用中心（容器内）** — 官方与社区应用，可手动安装 `.fpk` |
+| <img src="docs/screenshots/28-fnos-phone-files.png" width="420"> | **手机存储（容器内）** — 文件管理里直接看到手机的相册与下载目录 |
 
-全部截图见 [docs/screenshots](docs/screenshots)。
+截图取自开发环境（qemu 拉起官方 rootfs）与真机 App 界面，用来展示形态；真机当前实际能用哪些以状态表为准。全部截图见 [docs/screenshots](docs/screenshots)。
 
 ## 能做什么
 
@@ -43,14 +43,15 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 - **安装包只有几百 KB。** 系统本体不在包里，首次启动按固定字节区间从官方源下载 `TRIMFS.TGZ`（1.95 GiB，可断点续传、带 MD5 校验），不必下整盘 ISO；也可导入本地已下载的系统包。
 - **装完就是一台 NAS。** 自动进入内嵌 WebView 的 fnOS 桌面，账号密码自动填好；同一局域网的电脑、手机访问 `http://<手机IP>:5666` 也能登录。
 - **存储空间一滑就定。** 4 GB 起按 4/8/16/32 GB 档位选，大空间手机自动扩展档位，装好还能即时改容量。授权「所有文件访问」后，手机相册与下载目录出现在「文件管理 → 手机存储」。
-- **应用中心可用。** 官方与社区应用可直接装，也能从手机存储「手动安装」`.fpk`（已实测装上飞牛视野 FnVista 并换掉桌面壁纸）。
 - **系统外的设置面板。** 回到 App 就能自检、改权限、改容量、看局域网地址、一键导出日志。
 
 ## 还不能做的
 
 - **Docker、硬件转码、真实磁盘管理。** PRoot 是用户态运行时，没有内核级挂载和硬件直通；存储空间是目录卷，容量只是配额，`创建存储空间`（LVM/mkfs）走不通，默认卷已预置好。
-- **主力机日用。** 还在真机联调，登录链路尚在验证；4 GB 内存机型属于勉强能跑。
-- 少数依赖真实磁盘或联网探测的接口会返回错误，不影响桌面、设置、存储、文件与应用中心。
+- **应用中心。** 真机上点进去仍然「加载失败」；0.7.58 补了卷元数据与安装链路，尚未在真机确认。
+- **硬件信息不全。** 控制面板里 CPU、内存、设备名、设备 ID 仍为空或缺失（Android 没有 DMI 这类接口），WiFi 会被当成有线网口显示。0.7.58 修了 CPU / RAM 显示，待真机确认。
+- **把文件下载到其它设备失败。** 文件管理能浏览、能看手机存储，但点下载到电脑或另一台手机时失败，未修。
+- **主力机日用。** 只在一台红米 Note 5 Pro 上实测过，4 GB 内存机型属于勉强能跑；不要在里放重要数据。
 
 ## 工作原理
 
@@ -63,17 +64,19 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 
 ## 各项功能到哪一步了
 
-除登录外，其余项目都是在宿主机 x86_64 上用 qemu-aarch64 拉起官方 rootfs 实测的；真机（红米 Note 5 Pro）的完整安装链路还在联调。
+早期功能是在 x86_64 宿主机上用 qemu-aarch64 拉起官方 rootfs 验证的；v0.7.23 起下表以红米 Note 5 Pro 真机结果为准，未逐项确认的标注「待确认」。
 
 | 功能 | 状态 | 说明 |
 | --- | --- | --- |
-| **桌面与设置** | 可用 | fnOS 桌面、控制面板、个人设置、硬件信息、资源监控 |
+| **装系统（下载 / 校验 / 解包 / 启动）** | 可用 | 真机跑通 1.95 GiB 区间下载、MD5 校验、自带 tar 解包、拉起容器 |
+| **登录进桌面** | 可用 | v0.7.23 起真机登录通过：admin 主组用 1001、`$1$` 密码哈希、用本地 TFA UDS 服务绕开 PRoot 下的 only-allow-root |
+| **桌面与设置** | 可用 | fnOS 桌面、控制面板、个人设置；部分面板数值缺失见下 |
 | **存储空间** | 可用 | 目录卷，容量按滑块配额合成，装好可改 |
-| **文件管理** | 可用 | 含手机存储挂载（需授权「所有文件访问」） |
-| **应用中心** | 可用 | 官方与社区应用可装，支持手动安装 `.fpk`（已实测 FnVista） |
+| **文件管理（浏览）** | 可用 | 含手机存储挂载（需授权「所有文件访问」），能看相册与下载目录 |
 | **局域网访问** | 可用 | `http://<手机IP>:5666`，与内嵌 WebView 同一后台 |
-| **装系统（下载/校验/解包）** | 真机联调中 | 下载、MD5 校验、自带 tar 解包已在真机跑通，整套启动链验证中 |
-| **登录进桌面** | 真机联调中 | v0.6.5 起管理员账号由 App 在启动容器前直接写入（Java 算 `$6$` 哈希），不再依赖容器里的 useradd/chpasswd，待真机确认 |
+| **硬件信息** | 部分 / 待确认 | CPU、内存、设备名、设备 ID 读不到，WiFi 显示为网口；0.7.58 修了 CPU / RAM，待真机确认 |
+| **应用中心** | 不可用（待修） | 真机点进去「加载失败」；0.7.58 改了卷元数据，待真机确认 |
+| **文件下载到其它设备** | 不可用（待修） | 浏览器里点下载失败 |
 | **Docker、硬件转码、真实磁盘管理** | 不支持 | PRoot 无内核级挂载与硬件直通 |
 
 ## 要求
@@ -92,7 +95,7 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 
 ## 快速开始
 
-1. 下载 [releases/FnPocket-v0.6.5.apk](releases/FnPocket-v0.6.5.apk) 安装并打开（Android 8.0+、arm64-v8a）。
+1. 从 [Releases](https://github.com/mclhm8182/FnPocket/releases) 下载最新 APK（当前 `v0.7.58`）安装并打开（Android 8.0+、arm64-v8a）。APK 只发在 Release 附件里，仓库源码中不再放。
 2. 按首屏引导走完三步：
    - **设备自检**：处理器、系统版本、内核、内存、存储、电量，不通过的项直接说明原因。
    - **设好账户与存储**：「飞牛账户」里是用户名密码（默认 `admin`，密码随机 12 位，可复制）；滑块选存储空间；把「运行权限」几项点成绿色。
@@ -116,7 +119,7 @@ export FNPOCKET_KEY_PASSWORD='<从密码管理器取>'
 
 keystore 口令不写在仓库任何文件里；不带这两个环境变量时 Gradle 配置期直接失败。
 
-[.github/workflows/android.yml](.github/workflows/android.yml) 在每次推送时自动跑单测并构建 APK，产物挂在运行记录的 Artifacts 里。签名密钥不进仓库，存在 Actions Secret `FNPOCKET_KEYSTORE_B64`（`fnpocket-release.jks` 的 base64），编译前还原，保证产出的包能覆盖安装；口令另由 `FNPOCKET_STORE_PASSWORD` / `FNPOCKET_KEY_PASSWORD` 两个 Secret 注入（口令另取，不进仓库），没配齐则构建失败。Mac 上连红米真机的步骤见 [docs/MAC-DEV.md](docs/MAC-DEV.md)。
+[.github/workflows/android.yml](.github/workflows/android.yml) 在每次推送时自动跑单测并构建 APK，产物挂在运行记录的 Artifacts 里。签名密钥不进仓库，存在 Actions Secret `FNPOCKET_KEYSTORE_B64`（`fnpocket-release.jks` 的 base64），编译前还原；口令另由 `FNPOCKET_STORE_PASSWORD` / `FNPOCKET_KEY_PASSWORD` 两个 Secret 注入（口令不进仓库）。三者配齐时产物是正式签名，能覆盖安装已装的正式版；缺 keystore 时退回 debug 签名（能装但不能覆盖正式版）；有 keystore 而缺口令时 Gradle 配置阶段直接失败。Mac 上连红米真机的步骤见 [docs/MAC-DEV.md](docs/MAC-DEV.md)。
 
 ## 文档
 
@@ -134,7 +137,7 @@ keystore 口令不写在仓库任何文件里；不带这两个环境变量时 G
 FnPocket/
 ├── app/                  # 安卓端向导式安装器（Gradle，无第三方依赖）
 │   └── src/main/assets/  # manifest.json、devices.json、fnpocket/（兼容层、服务守护、假 NM、存储桥）
-├── releases/             # 签名 APK
+├── releases/             # v0.6.x 及更早的历史 APK；新版本只发在 Releases 页
 ├── scripts/              # 可选高级路径：原生分区刷入与设备检测
 ├── devices/              # 机型配置（whyred / alioth）
 └── docs/                 # 说明、适配指南、Mac 调试、截图
@@ -152,6 +155,8 @@ FnPocket/
 FnPocket 是独立的社区项目，与飞牛、小米官方无关，也未获其认可。fnOS、飞牛是飞牛公司的商标，Android 是 Google LLC 的商标。
 
 本仓库不含飞牛的系统本体，也不含其闭源组件：系统根文件系统在首次启动时从飞牛官方服务器下载，遵守飞牛的许可由使用者自行负责。
+
+代码按「现状」提供、不附带任何担保。PRoot 是用户态运行时，兼容性与稳定性都有限，请不要用它存放重要数据或唯一副本。
 
 ## 许可
 
