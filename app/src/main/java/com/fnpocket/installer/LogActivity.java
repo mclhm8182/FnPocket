@@ -151,8 +151,10 @@ public class LogActivity extends Activity {
         // 数据库/建表相关日志：trim 主服务启动时若拿不到 trim 库，handler 会加载失败但进程不退，
         // 之后所有服务都查不到表（登录必失败），这两处日志能直接定位
         String[] extra = {"usr/trim/logs/trim.log", "usr/trim/logs/triminit.log",
+                "usr/trim/logs/sysinfo_service.log", "usr/trim/logs/trim_app_center.log",
                 "var/log/fnpocket/trim.log", "var/log/fnpocket/triminit.log", "var/log/fnpocket/volume.log",
                 "var/log/fnpocket/account.log",
+                "usr/trim/nginx/logs/access.log",
                 "run/fnos-volume-semantics.log", "run/fnos-perm-access.log"};
         for (String rel : extra) {
             File ef = new File(getFilesDir(), "fnos/rootfs/" + rel);
@@ -208,8 +210,9 @@ public class LogActivity extends Activity {
                 File kf = new File(sdir, key + ".log");
                 if (!kf.isFile() || kf.length() == 0) continue;
                 sb.append("--- ").append(key).append(" ---\n");
-                int budget = key.equals("resmon_service") || key.equals("dbus")
-                        || key.equals("trim_app_center") ? 1800 : 6000;
+                int budget = key.equals("resmon_service") || key.equals("dbus") ? 1800
+                        : key.equals("trim_app_center") ? 12000
+                        : key.equals("bridge") ? 60000 : 6000;
                 sb.append(clipTail(tailFile(kf, budget * 2), budget));
                 if (!sb.toString().endsWith("\n")) sb.append("\n");
             }

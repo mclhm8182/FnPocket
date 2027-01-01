@@ -6,6 +6,7 @@ import android.net.LinkProperties;
 import android.net.Network;
 
 import java.io.File;
+import java.io.IOException;
 import java.io.FileOutputStream;
 import java.io.FileWriter;
 import java.io.InputStream;
@@ -299,6 +300,17 @@ final class LocalBuilder {
         copyAsset(ctx, "fnpocket/libfnpocket-compat.so", new File(lib, "libfnpocket-compat.so"));
         copyAsset(ctx, "fnpocket/perm_access.so", new File(lib, "perm_access.so"));
         copyAsset(ctx, "fnpocket/volume_semantics.so", new File(lib, "volume_semantics.so"));
+
+        // 应用中心云端安装：给 libtrimrpc 的 GetStorageStateCommand::HandleResponse 补上
+        // /vol1 合成卷的健康状态，避免 trim_app_center 判定 20001（存储空间不可用）。
+        File trimLib = new File(rootfs, "usr/trim/lib");
+        if (trimLib.isDirectory()) {
+            // sysinfo_service / trim_app_center 实际加载 libtrimrpc.so.0.1.3，
+            // 补丁只针对 0.1.3 的 HandleResponse 偏移；另外两个 SONAME 保持原样。
+            copyAsset(ctx, "fnpocket/libtrimrpc-patched.so", new File(trimLib, "libtrimrpc.so.0.1.3"));
+            copyAsset(ctx, "fnpocket/libtrimrpc-orig-012.so", new File(trimLib, "libtrimrpc.so.0.1.2"));
+            copyAsset(ctx, "fnpocket/libtrimrpc-orig-014.so", new File(trimLib, "libtrimrpc.so.0.1.4"));
+        }
 
         // 元数据桥（Python 包，放 usr/local/lib/fnpocket/fnos_bridge）
         File bridge = new File(rootfs, "usr/local/lib/fnpocket/fnos_bridge");
