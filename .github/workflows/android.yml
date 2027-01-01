@@ -47,9 +47,15 @@ jobs:
         run: chmod +x gradlew
 
       - name: Unit tests
+        env:
+          FNPOCKET_STORE_PASSWORD: ${{ secrets.FNPOCKET_STORE_PASSWORD }}
+          FNPOCKET_KEY_PASSWORD: ${{ secrets.FNPOCKET_KEY_PASSWORD }}
         run: ./gradlew testReleaseUnitTest --no-daemon --stacktrace
 
       - name: Build APK
+        env:
+          FNPOCKET_STORE_PASSWORD: ${{ secrets.FNPOCKET_STORE_PASSWORD }}
+          FNPOCKET_KEY_PASSWORD: ${{ secrets.FNPOCKET_KEY_PASSWORD }}
         run: ./gradlew assembleRelease --no-daemon --stacktrace
 
       - name: Collect APK

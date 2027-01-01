@@ -17,7 +17,7 @@
 base64 -D -i fnpocket-keystore.b64 -o fnpocket-release.jks
 ```
 
-`.gitignore` 已经忽略 `*.jks`，不会被误提交。口令就是 `app/build.gradle` 里的默认值（`fnpocket-release`），本地构建无需设环境变量。
+`.gitignore` 已经忽略 `*.jks` / `*.b64`，不会被误提交。keystore 口令不写在仓库任何文件里，本地构建前先 `export FNPOCKET_STORE_PASSWORD` / `export FNPOCKET_KEY_PASSWORD`，口令另取（向维护者索取或存到自己的密码管理器）。缺任一变量时 Gradle 配置期会直接报错，不会回退到任何默认口令。
 
 ## 红米手机设置
 
@@ -31,6 +31,8 @@ base64 -D -i fnpocket-keystore.b64 -o fnpocket-release.jks
 git clone https://github.com/mclhm8182/FnPocket.git
 cd FnPocket
 # 把 fnpocket-release.jks 放到当前目录
+export FNPOCKET_STORE_PASSWORD='<从密码管理器取>'
+export FNPOCKET_KEY_PASSWORD='<从密码管理器取>'
 ./gradlew testReleaseUnitTest assembleRelease
 adb install -r app/build/outputs/apk/release/app-release.apk
 ```

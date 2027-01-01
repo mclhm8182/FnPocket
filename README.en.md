@@ -109,10 +109,14 @@ In the app, tap "View logs → Export and share" and attach the file to an issue
 Requires JDK 17 and the Android SDK (`platforms;android-34`, `build-tools;34.0.0`, `platform-tools`):
 
 ```bash
+export FNPOCKET_STORE_PASSWORD='<from your password manager>'
+export FNPOCKET_KEY_PASSWORD='<from your password manager>'
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-[.github/workflows/android.yml](.github/workflows/android.yml) runs the unit tests and builds the APK on every push, uploading it as a workflow artifact. The signing key is not in the repo: it lives in the Actions secret `FNPOCKET_KEYSTORE_B64` (base64 of `fnpocket-release.jks`) and is restored before the build so artifacts install over an existing copy; without it the build falls back to debug signing. Steps for debugging on a real Redmi phone from a Mac are in [docs/MAC-DEV.md](docs/MAC-DEV.md).
+The keystore password is not stored in any repository file; Gradle fails at configuration time if these two variables are missing.
+
+[.github/workflows/android.yml](.github/workflows/android.yml) runs the unit tests and builds the APK on every push, uploading it as a workflow artifact. The signing key is not in the repo: it lives in the Actions secret `FNPOCKET_KEYSTORE_B64` (base64 of `fnpocket-release.jks`) and is restored before the build so artifacts install over an existing copy. The password is injected separately through the `FNPOCKET_STORE_PASSWORD` / `FNPOCKET_KEY_PASSWORD` secrets; the build fails until they are configured. Steps for debugging on a real Redmi phone from a Mac are in [docs/MAC-DEV.md](docs/MAC-DEV.md).
 
 ## Documentation
 

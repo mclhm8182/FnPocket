@@ -17,7 +17,10 @@ build/
 app/build/
 *.keystore
 *.jks
+*.b64
 local.properties
+__pycache__/
+*.pyc
 
 # 临时目录
 tmp/

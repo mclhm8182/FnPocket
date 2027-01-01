@@ -15,13 +15,19 @@ android {
     }
 
     def releaseStore = rootProject.file('fnpocket-release.jks')
+    def storePwd = System.getenv('FNPOCKET_STORE_PASSWORD')
+    def keyPwd = System.getenv('FNPOCKET_KEY_PASSWORD')
     signingConfigs {
         release {
             if (releaseStore.exists()) {
+                if (!storePwd || !keyPwd) {
+                    throw new GradleException(
+                            '签名口令缺失：请先 export FNPOCKET_STORE_PASSWORD / FNPOCKET_KEY_PASSWORD（口令不进仓库）')
+                }
                 storeFile releaseStore
-                storePassword System.getenv('FNPOCKET_STORE_PASSWORD') ?: 'fnpocket-release'
+                storePassword storePwd
                 keyAlias 'fnpocket'
-                keyPassword System.getenv('FNPOCKET_KEY_PASSWORD') ?: 'fnpocket-release'
+                keyPassword keyPwd
             }
         }
     }

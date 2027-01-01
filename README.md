@@ -109,10 +109,14 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 需要 JDK 17 与 Android SDK（`platforms;android-34`、`build-tools;34.0.0`、`platform-tools`）：
 
 ```bash
+export FNPOCKET_STORE_PASSWORD='<从密码管理器取>'
+export FNPOCKET_KEY_PASSWORD='<从密码管理器取>'
 ./gradlew testReleaseUnitTest assembleRelease
 ```
 
-[.github/workflows/android.yml](.github/workflows/android.yml) 在每次推送时自动跑单测并构建 APK，产物挂在运行记录的 Artifacts 里。签名密钥不进仓库，存在 Actions Secret `FNPOCKET_KEYSTORE_B64`（`fnpocket-release.jks` 的 base64），编译前还原，保证产出的包能覆盖安装；没配则退回 debug 签名。Mac 上连红米真机的步骤见 [docs/MAC-DEV.md](docs/MAC-DEV.md)。
+keystore 口令不写在仓库任何文件里；不带这两个环境变量时 Gradle 配置期直接失败。
+
+[.github/workflows/android.yml](.github/workflows/android.yml) 在每次推送时自动跑单测并构建 APK，产物挂在运行记录的 Artifacts 里。签名密钥不进仓库，存在 Actions Secret `FNPOCKET_KEYSTORE_B64`（`fnpocket-release.jks` 的 base64），编译前还原，保证产出的包能覆盖安装；口令另由 `FNPOCKET_STORE_PASSWORD` / `FNPOCKET_KEY_PASSWORD` 两个 Secret 注入（口令另取，不进仓库），没配齐则构建失败。Mac 上连红米真机的步骤见 [docs/MAC-DEV.md](docs/MAC-DEV.md)。
 
 ## 文档
 
