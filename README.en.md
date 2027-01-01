@@ -6,7 +6,7 @@
 
 <p align="center">
   Run fnOS, the NAS system from fn, on an Android phone inside an ordinary app.<br>
-  No flashing. No root. Not a VM.
+  No flashing, no root, not a VM.
 </p>
 
 <p align="center">

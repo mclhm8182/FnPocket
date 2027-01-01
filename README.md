@@ -6,7 +6,7 @@
 
 <p align="center">
   在安卓手机上以普通 App 运行飞牛 fnOS。<br>
-  不刷机。不 Root。不是虚拟机。
+  不刷机，不 Root，不是虚拟机。
 </p>
 
 <p align="center">
