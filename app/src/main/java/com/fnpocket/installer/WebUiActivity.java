@@ -9,6 +9,8 @@ import android.webkit.WebSettings;
 import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.ProgressBar;
+import android.widget.LinearLayout;
+import android.widget.TextView;
 
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -16,6 +18,8 @@ import java.util.regex.Pattern;
 /** 全屏内嵌飞牛 fnOS 后台，点一下即进，无需跳出到浏览器 */
 public class WebUiActivity extends Activity {
     public static final String EXTRA_URL = "url";
+    private static final int MP = LinearLayout.LayoutParams.MATCH_PARENT;
+    private static final int WC = LinearLayout.LayoutParams.WRAP_CONTENT;
 
     private WebView web;
     private ProgressBar bar;
@@ -27,6 +31,8 @@ public class WebUiActivity extends Activity {
     private ProgressBar waitBar;
     private android.widget.TextView waitHint;
     private String currentUrl = "http://127.0.0.1:5666";
+    private boolean night = false;
+    private int C_BG, C_CARD, C_STROKE, C_TITLE, C_SUB, C_HINT, C_PROGRESS, C_LINK, C_DIVIDER, C_FAB;
     private boolean offlineShown = false;
     private volatile boolean backendReady = false;
     private int probeOk = 0;
@@ -94,6 +100,7 @@ public class WebUiActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("飞牛 fnOS");
+        applyTheme();
         // 网络切换后重新把手机当前 DNS 写进容器，保证域名解析跟着走
         LocalBuilder.syncDns(this);
 
@@ -195,7 +202,7 @@ public class WebUiActivity extends Activity {
         fab.setGravity(android.view.Gravity.CENTER);
         fab.setPadding(dp(12), dp(7), dp(12), dp(7));
         android.graphics.drawable.GradientDrawable fabBg = new android.graphics.drawable.GradientDrawable();
-        fabBg.setColor(0xCC1D4ED8);
+        fabBg.setColor(C_FAB);
         fabBg.setCornerRadius(dp(18));
         fab.setBackground(fabBg);
         fab.setElevation(dp(4));
@@ -268,6 +275,22 @@ public class WebUiActivity extends Activity {
             showOffline();
             new Thread(WebUiActivity.this::probeBackend).start();
         }
+    }
+
+    private void applyTheme() {
+        night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        C_BG = Color.parseColor(night ? "#0F172A" : "#F4F7FB");
+        C_CARD = Color.parseColor(night ? "#1E293B" : "#FFFFFF");
+        C_STROKE = Color.parseColor(night ? "#334155" : "#E6ECF3");
+        C_TITLE = Color.parseColor(night ? "#F8FAFC" : "#0F172A");
+        C_SUB = Color.parseColor(night ? "#94A3B8" : "#64748B");
+        C_HINT = Color.parseColor(night ? "#64748B" : "#94A3B8");
+        C_PROGRESS = Color.parseColor(night ? "#60A5FA" : "#2563EB");
+        C_LINK = Color.parseColor(night ? "#CBD5E1" : "#475569");
+        C_DIVIDER = Color.parseColor(night ? "#334155" : "#CBD5E1");
+        C_FAB = Color.parseColor(night ? "#2563EB" : "#1D4ED8");
     }
 
     private int statusBarHeight() {
@@ -396,7 +419,7 @@ public class WebUiActivity extends Activity {
     /** 后端未就绪时的启动页：干净的启动卡片，WebView 加载成功前完全隐藏，绝不露错误页 */
     private void buildOfflineView() {
         android.widget.FrameLayout frameRoot = new android.widget.FrameLayout(this);
-        frameRoot.setBackgroundColor(Color.parseColor("#F4F7FB"));
+        frameRoot.setBackgroundColor(C_BG);
         frameRoot.setClickable(true);
 
         android.widget.LinearLayout card = new android.widget.LinearLayout(this);
@@ -405,7 +428,7 @@ public class WebUiActivity extends Activity {
         android.graphics.drawable.GradientDrawable cardBg = new android.graphics.drawable.GradientDrawable();
         cardBg.setColor(Color.WHITE);
         cardBg.setCornerRadius(dp(20));
-        cardBg.setStroke(dp(1), Color.parseColor("#E6ECF3"));
+        cardBg.setStroke(dp(1), C_STROKE);
         card.setBackground(cardBg);
         card.setElevation(dp(2));
         int padX = dp(28);
@@ -428,14 +451,14 @@ public class WebUiActivity extends Activity {
         offlineTitle = new android.widget.TextView(this);
         offlineTitle.setText("正在启动飞牛后台");
         offlineTitle.setTextSize(19);
-        offlineTitle.setTextColor(Color.parseColor("#0F172A"));
+        offlineTitle.setTextColor(C_TITLE);
         offlineTitle.setTypeface(null, android.graphics.Typeface.BOLD);
         offlineTitle.setGravity(android.view.Gravity.CENTER);
         card.addView(offlineTitle);
 
         offlineDetail = new android.widget.TextView(this);
         offlineDetail.setTextSize(13);
-        offlineDetail.setTextColor(Color.parseColor("#64748B"));
+        offlineDetail.setTextColor(C_SUB);
         offlineDetail.setGravity(android.view.Gravity.CENTER);
         offlineDetail.setLineSpacing(0, 1.4f);
         offlineDetail.setPadding(0, dp(10), 0, dp(22));
@@ -445,12 +468,12 @@ public class WebUiActivity extends Activity {
         waitBar.setIndeterminate(true);
         android.widget.LinearLayout.LayoutParams barLp = new android.widget.LinearLayout.LayoutParams(dp(220), dp(4));
         barLp.bottomMargin = dp(14);
-        waitBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB")));
+        waitBar.setProgressTintList(android.content.res.ColorStateList.valueOf(C_PROGRESS));
         card.addView(waitBar, barLp);
 
         waitHint = new android.widget.TextView(this);
         waitHint.setTextSize(12);
-        waitHint.setTextColor(Color.parseColor("#94A3B8"));
+        waitHint.setTextColor(C_HINT);
         waitHint.setGravity(android.view.Gravity.CENTER);
         card.addView(waitHint);
 
@@ -483,7 +506,7 @@ public class WebUiActivity extends Activity {
         back.setOnClickListener(v -> finish());
         actions.addView(log);
         View divider = new View(this);
-        divider.setBackgroundColor(Color.parseColor("#CBD5E1"));
+        divider.setBackgroundColor(C_DIVIDER);
         actions.addView(divider, new android.widget.LinearLayout.LayoutParams(dp(1), dp(16)));
         actions.addView(back);
         android.widget.FrameLayout.LayoutParams footLp = new android.widget.FrameLayout.LayoutParams(
@@ -511,7 +534,7 @@ public class WebUiActivity extends Activity {
         android.widget.TextView t = new android.widget.TextView(this);
         t.setText(text);
         t.setTextSize(13);
-        t.setTextColor(Color.parseColor("#64748B"));
+        t.setTextColor(C_LINK);
         t.setGravity(android.view.Gravity.CENTER);
         t.setPadding(dp(20), dp(10), dp(20), dp(10));
         t.setClickable(true);
@@ -542,10 +565,11 @@ public class WebUiActivity extends Activity {
     /** 离线提示页是白底：状态栏改为同色 + 深色图标，避免白色图标看不见、也避免硬分界 */
     private void setOfflineStatusBar(boolean on) {
         android.view.Window w = getWindow();
-        w.setStatusBarColor(on ? Color.parseColor("#F8FAFC") : Color.TRANSPARENT);
+        w.setStatusBarColor(on ? C_BG : Color.TRANSPARENT);
         android.view.View decor = w.getDecorView();
         int flags = decor.getSystemUiVisibility();
-        flags = on ? (flags | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+        boolean lightIcons = on && !night;
+        flags = lightIcons ? (flags | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
                 : (flags & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
         decor.setSystemUiVisibility(flags);
     }
@@ -574,28 +598,64 @@ public class WebUiActivity extends Activity {
         }
     }
 
-    /** 外壳菜单：返回 FnPocket 设置、刷新页面、复制局域网地址、查看日志。 */
+    /** 外壳菜单：统一风格的底部弹出面板，四项功能齐全 */
     private void showShellMenu() {
-        final String[] items = {"返回 FnPocket 设置（存储 · 权限 · 账号）", "刷新页面", "复制局域网地址", "查看运行日志"};
-        new android.app.AlertDialog.Builder(this)
-                .setTitle("FnPocket")
-                .setItems(items, (d, which) -> {
-                    switch (which) {
-                        case 0:
-                            finish();
-                            break;
-                        case 1:
-                            if (web != null) web.reload();
-                            break;
-                        case 2:
-                            copyLanUrl();
-                            break;
-                        case 3:
-                            startActivity(new android.content.Intent(this, LogActivity.class));
-                            break;
-                    }
-                })
-                .show();
+        final android.app.Dialog sheet = new android.app.Dialog(this,
+                night ? android.R.style.Theme_DeviceDefault_Dialog_NoActionBar
+                      : android.R.style.Theme_DeviceDefault_Light_Dialog_NoActionBar);
+        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
+        box.setOrientation(android.widget.LinearLayout.VERTICAL);
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        bg.setColor(C_CARD);
+        bg.setCornerRadius(dp(20));
+        bg.setStroke(dp(1), C_STROKE);
+        box.setBackground(bg);
+        box.setPadding(dp(18), dp(16), dp(18), dp(10));
+
+        TextView head = new android.widget.TextView(this);
+        head.setText("FnPocket");
+        head.setTextSize(13);
+        head.setTextColor(C_HINT);
+        head.setPadding(dp(6), dp(2), dp(6), dp(12));
+        box.addView(head, new android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+
+        final String[] items = {"返回 FnPocket 设置", "刷新页面", "复制局域网地址", "查看运行日志"};
+        final Runnable[] acts = {
+            this::finish,
+            () -> { if (web != null) web.reload(); },
+            this::copyLanUrl,
+            () -> startActivity(new android.content.Intent(this, LogActivity.class))
+        };
+        for (int i = 0; i < items.length; i++) {
+            final Runnable act = acts[i];
+            TextView item = new android.widget.TextView(this);
+            item.setText(items[i]);
+            item.setTextSize(15);
+            item.setTextColor(C_TITLE);
+            item.setPadding(dp(6), dp(14), dp(6), dp(14));
+            item.setOnClickListener(v -> { sheet.dismiss(); act.run(); });
+            box.addView(item, new android.widget.LinearLayout.LayoutParams(
+                    android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                    android.widget.LinearLayout.LayoutParams.WRAP_CONTENT));
+            if (i < items.length - 1) {
+                View sep = new View(this);
+                sep.setBackgroundColor(C_STROKE);
+                box.addView(sep, new LinearLayout.LayoutParams(MP, dp(1)));
+            }
+        }
+        sheet.setContentView(box);
+        android.view.Window w = sheet.getWindow();
+        if (w != null) {
+            w.setBackgroundDrawable(new android.graphics.drawable.ColorDrawable(Color.TRANSPARENT));
+            android.view.WindowManager.LayoutParams lp = w.getAttributes();
+            lp.width = dp(320);
+            lp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
+            lp.y = dp(76);
+            w.setAttributes(lp);
+        }
+        sheet.show();
     }
 
     private void copyLanUrl() {

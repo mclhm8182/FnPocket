@@ -47,11 +47,30 @@ public class MainActivity extends Activity {
     private static final int MP = LinearLayout.LayoutParams.MATCH_PARENT;
     private static final int WC = LinearLayout.LayoutParams.WRAP_CONTENT;
 
-    private static final int BLUE = Color.parseColor("#1D4ED8");
-    private static final int GREEN = Color.parseColor("#15803D");
-    private static final int RED = Color.parseColor("#B91C1C");
-    private static final int GRAY = Color.parseColor("#6B7280");
-    private static final int DARK = Color.parseColor("#111827");
+    // 跟随系统深浅色：onCreate 时按 UI_MODE_NIGHT_MASK 取色，系统切换时 Activity 自动重建
+    private boolean night = false;
+    private int ACCENT, OK, WARN, SUB, MUTED, TEXT, BG, CARD, STROKE, HERO_BG, HERO_TEXT, INPUT_BG;
+    private int BTN_GREEN, BTN_BLUE;
+
+    private void applyTheme() {
+        night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        BG = Color.parseColor(night ? "#0F172A" : "#F4F7FB");
+        CARD = Color.parseColor(night ? "#1E293B" : "#FFFFFF");
+        STROKE = Color.parseColor(night ? "#334155" : "#E6ECF3");
+        TEXT = Color.parseColor(night ? "#F8FAFC" : "#0F172A");
+        SUB = Color.parseColor(night ? "#94A3B8" : "#64748B");
+        MUTED = Color.parseColor(night ? "#64748B" : "#94A3B8");
+        ACCENT = Color.parseColor(night ? "#60A5FA" : "#1D4ED8");
+        OK = Color.parseColor(night ? "#34D399" : "#15803D");
+        WARN = Color.parseColor(night ? "#F87171" : "#B91C1C");
+        HERO_BG = Color.parseColor(night ? "#172554" : "#E8F0FE");
+        HERO_TEXT = Color.parseColor(night ? "#BFDBFE" : "#1E3A8A");
+        INPUT_BG = Color.parseColor(night ? "#0F172A" : "#F3F4F6");
+        BTN_GREEN = Color.parseColor("#0D9488");
+        BTN_BLUE = Color.parseColor("#2563EB");
+    }
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -90,9 +109,10 @@ public class MainActivity extends Activity {
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("FnPocket");
+        applyTheme();
 
         ScrollView page = new ScrollView(this);
-        page.setBackgroundColor(Color.parseColor("#F4F5F7"));
+        page.setBackgroundColor(BG);
         page.setFillViewport(true);
 
         LinearLayout root = new LinearLayout(this);
@@ -104,33 +124,46 @@ public class MainActivity extends Activity {
         {
             android.view.Window w = getWindow();
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(Color.parseColor("#F4F5F7"));
+            w.setStatusBarColor(BG);
             android.view.View decor = w.getDecorView();
-            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
-                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(night
+                    ? (flags & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+                    : (flags | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR));
         }
 
-        // 标题
+        // 顶部居中品牌区：直接用应用图标，不额外造标志
+        LinearLayout hero = new LinearLayout(this);
+        hero.setOrientation(LinearLayout.VERTICAL);
+        hero.setGravity(Gravity.CENTER_HORIZONTAL);
+        hero.setPadding(0, dp(10), 0, dp(20));
+        android.widget.ImageView appIcon = new android.widget.ImageView(this);
+        appIcon.setImageResource(R.mipmap.ic_launcher);
+        hero.addView(appIcon, lp(dp(62), dp(62)));
         TextView title = new TextView(this);
         title.setText("FnPocket");
-        title.setTextSize(26);
-        title.setTextColor(DARK);
+        title.setTextSize(22);
+        title.setTextColor(TEXT);
         title.setTypeface(null, Typeface.BOLD);
-        root.addView(title, lp(MP, WC));
-
+        title.setGravity(Gravity.CENTER);
+        title.setPadding(0, dp(10), 0, dp(2));
+        hero.addView(title, lp(MP, WC));
         TextView sub = new TextView(this);
         sub.setText("在安卓手机上运行飞牛 fnOS · 免刷机 · 免 Root");
-        sub.setTextSize(13);
-        sub.setTextColor(GRAY);
-        sub.setPadding(0, dp(2), 0, dp(10));
-        root.addView(sub, lp(MP, WC));
+        sub.setTextSize(12);
+        sub.setTextColor(SUB);
+        sub.setGravity(Gravity.CENTER);
+        hero.addView(sub, lp(MP, WC));
+        root.addView(hero, lp(MP, WC));
 
         // 状态卡
-        LinearLayout statusCard = card("#E8F0FE");
+        LinearLayout statusCard = card(HERO_BG);
         statusText = new TextView(this);
         statusText.setText("正在检查设备…");
         statusText.setTextSize(14);
-        statusText.setTextColor(BLUE);
+        statusText.setTypeface(null, Typeface.BOLD);
+        statusText.setGravity(Gravity.CENTER);
+        statusText.setTextColor(HERO_TEXT);
         statusCard.addView(statusText, lp(MP, WC));
         progress = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
         progress.setMax(100);
@@ -141,7 +174,7 @@ public class MainActivity extends Activity {
         root.addView(statusCard, cardLp());
 
         // ① 账户
-        LinearLayout accCard = card("#FFFFFF");
+        LinearLayout accCard = card(null);
         accCard.addView(sectionTitle("飞牛账户", "用于登录 fnOS 后台"), lp(MP, WC));
 
         userEdit = input("用户名", Prefs.user(this), false);
@@ -175,9 +208,9 @@ public class MainActivity extends Activity {
                 copyText("密码", passEdit.getText().toString()));
 
         TextView accHint = new TextView(this);
-        accHint.setText("默认已随机生成 12 位密码，进入后台时自动填入登录框");
+        accHint.setText("进入后台时自动填入账号密码");
         accHint.setTextSize(11);
-        accHint.setTextColor(Color.parseColor("#9CA3AF"));
+        accHint.setTextColor(MUTED);
         accHint.setPadding(dp(2), dp(6), 0, 0);
         accCard.addView(accHint, lp(MP, WC));
         root.addView(accCard, cardLp());
@@ -214,8 +247,8 @@ public class MainActivity extends Activity {
         });
 
         // ①.5 存储空间大小：读取手机真实可用空间，用滑动条按档位选择（小空间 4/8/16/32，大空间自动扩展）
-        LinearLayout storeCard = card("#FFFFFF");
-        storeCard.addView(sectionTitle("存储空间", "从手机剩余空间里划一块给飞牛系统，进入系统即是一个可用的存储空间"), lp(MP, WC));
+        LinearLayout storeCard = card(null);
+        storeCard.addView(sectionTitle("存储空间", "从手机剩余空间划一块作为 fnOS 存储空间"), lp(MP, WC));
 
         double freeGb = 0;
         try {
@@ -251,12 +284,12 @@ public class MainActivity extends Activity {
         valueRow.setPadding(0, dp(12), 0, 0);
         TextView freeTv = new TextView(this);
         freeTv.setTextSize(12);
-        freeTv.setTextColor(GRAY);
+        freeTv.setTextColor(SUB);
         freeTv.setText(String.format(Locale.US, "手机可用 %.1f GB", freeGb));
         valueRow.addView(freeTv, new LinearLayout.LayoutParams(0, WC, 1f));
         final TextView valueTv = new TextView(this);
         valueTv.setTextSize(20);
-        valueTv.setTextColor(BLUE);
+        valueTv.setTextColor(ACCENT);
         valueTv.setTypeface(null, Typeface.BOLD);
         valueRow.addView(valueTv, lp(WC, WC));
         storeCard.addView(valueRow, lp(MP, WC));
@@ -268,8 +301,8 @@ public class MainActivity extends Activity {
         final int edge = dp(16);
         slider.setPadding(edge, dp(6), edge, dp(2));
         if (Build.VERSION.SDK_INT >= 21) {
-            slider.setProgressTintList(android.content.res.ColorStateList.valueOf(BLUE));
-            slider.setThumbTintList(android.content.res.ColorStateList.valueOf(BLUE));
+            slider.setProgressTintList(android.content.res.ColorStateList.valueOf(ACCENT));
+            slider.setThumbTintList(android.content.res.ColorStateList.valueOf(ACCENT));
         }
         storeCard.addView(slider, lp(MP, WC));
 
@@ -282,11 +315,11 @@ public class MainActivity extends Activity {
 
         storeNote = new TextView(this);
         storeNote.setTextSize(11);
-        storeNote.setTextColor(Color.parseColor("#9CA3AF"));
+        storeNote.setTextColor(MUTED);
         storeNote.setPadding(0, dp(8), 0, 0);
         storeNote.setText(quotaRoom < storeChoices[0]
                 ? "手机可用空间不足以同时容纳系统镜像、解压文件与预留空间，建议清理后再安装"
-                : "滑动选择，默认 8 GB；空间更大的手机自动提供 64 / 128 / 256 GB 等档位，灰色档位超出当前可用空间");
+                : "调整即时生效，无需重装");
         storeCard.addView(storeNote, lp(MP, WC));
 
         root.addView(storeCard, cardLp());
@@ -327,20 +360,20 @@ public class MainActivity extends Activity {
         Prefs.setStoreGb(this, storeChoices[selIdx]);
 
         // ② 权限
-        LinearLayout permCard = card("#FFFFFF");
+        LinearLayout permCard = card(null);
         permCard.addView(sectionTitle("运行权限", "保持后台常驻，锁屏不中断"), lp(MP, WC));
         rowNotifyState = permRow(permCard, "通知权限", "用于显示常驻运行通知", this::askNotify);
         rowKeepState = permRow(permCard, "后台保活", "前台服务 + 唤醒锁", this::toggleKeepAlive);
         rowBatteryState = permRow(permCard, "电池优化", "设为不限制，避免被系统回收", this::askBattery);
-        rowPhoneState = permRow(permCard, "手机存储共享", "相册、下载等手机文件出现在飞牛“存储空间 1/手机存储”", this::askPhoneStorage);
+        rowPhoneState = permRow(permCard, "手机存储共享", "相册、下载共享到 fnOS", this::askPhoneStorage);
         root.addView(permCard, cardLp());
 
         // ③ 设备检查
-        LinearLayout chkCard = card("#FFFFFF");
+        LinearLayout chkCard = card(null);
         checkSummary = new TextView(this);
         checkSummary.setText("设备检查　检测中…");
         checkSummary.setTextSize(15);
-        checkSummary.setTextColor(DARK);
+        checkSummary.setTextColor(TEXT);
         checkSummary.setTypeface(null, Typeface.BOLD);
         chkCard.addView(checkSummary, lp(MP, WC));
         checkList = new LinearLayout(this);
@@ -361,7 +394,7 @@ public class MainActivity extends Activity {
         root.addView(btnMain, lp(MP, WC));
 
         btnOpen = primaryButton("打开飞牛后台");
-        btnOpen.setBackground(rounded(GREEN, dp(14)));
+        btnOpen.setBackground(rounded(BTN_GREEN, dp(14)));
         btnOpen.setVisibility(View.GONE);
         LinearLayout.LayoutParams olp = lp(MP, WC);
         olp.topMargin = dp(10);
@@ -369,7 +402,7 @@ public class MainActivity extends Activity {
 
         lanView = new TextView(this);
         lanView.setTextSize(12);
-        lanView.setTextColor(GRAY);
+        lanView.setTextColor(SUB);
         lanView.setGravity(Gravity.CENTER);
         lanView.setPadding(0, dp(10), 0, 0);
         lanView.setVisibility(View.GONE);
@@ -399,7 +432,7 @@ public class MainActivity extends Activity {
 
         // 底部版本与项目仓库：官方 GitHub 图标 + 蓝色可点链接
         View footDivider = new View(this);
-        footDivider.setBackgroundColor(Color.parseColor("#E5E7EB"));
+        footDivider.setBackgroundColor(STROKE);
         LinearLayout.LayoutParams fdLp = lp(MP, dp(1));
         fdLp.topMargin = dp(18);
         root.addView(footDivider, fdLp);
@@ -411,7 +444,7 @@ public class MainActivity extends Activity {
         TextView verText = new TextView(this);
         verText.setText("FnPocket v" + BuildConfig.VERSION_NAME);
         verText.setTextSize(12);
-        verText.setTextColor(GRAY);
+        verText.setTextColor(SUB);
         footInfo.addView(verText, new LinearLayout.LayoutParams(0, WC, 1f));
 
         String repoUrl = "https://github.com/mclhm8182/FnPocket";
@@ -421,13 +454,12 @@ public class MainActivity extends Activity {
         repo.setPadding(dp(10), dp(6), dp(4), dp(6));
         android.widget.ImageView ghIcon = new android.widget.ImageView(this);
         ghIcon.setImageResource(R.drawable.ic_github);
+        ghIcon.setColorFilter(TEXT);
         repo.addView(ghIcon, lp(WC, WC));
         TextView repoLink = new TextView(this);
-        android.text.SpannableString ss = new android.text.SpannableString("GitHub 仓库");
-        ss.setSpan(new android.text.style.UnderlineSpan(), 0, ss.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
-        repoLink.setText(ss);
+        repoLink.setText("GitHub 仓库");
         repoLink.setTextSize(13);
-        repoLink.setTextColor(Color.parseColor("#1D4ED8"));
+        repoLink.setTextColor(TEXT);
         repoLink.setPadding(dp(6), 0, 0, 0);
         repo.addView(repoLink, lp(WC, WC));
         repo.setOnClickListener(v -> {
@@ -489,11 +521,11 @@ public class MainActivity extends Activity {
         return g;
     }
 
-    private LinearLayout card(String bg) {
+    private LinearLayout card(Integer bg) {
         LinearLayout ll = new LinearLayout(this);
         ll.setOrientation(LinearLayout.VERTICAL);
-        ll.setPadding(dp(14), dp(12), dp(14), dp(12));
-        ll.setBackground(rounded(Color.parseColor(bg), dp(14)));
+        ll.setPadding(dp(16), dp(16), dp(16), dp(16));
+        ll.setBackground(roundedStroke(bg == null ? CARD : bg, STROKE, dp(18)));
         ll.setElevation(dp(1));
         return ll;
     }
@@ -504,13 +536,13 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextSize(15);
-        t.setTextColor(DARK);
+        t.setTextColor(TEXT);
         t.setTypeface(null, Typeface.BOLD);
         ll.addView(t, lp(MP, WC));
         TextView h = new TextView(this);
         h.setText(hint);
         h.setTextSize(11);
-        h.setTextColor(Color.parseColor("#9CA3AF"));
+        h.setTextColor(MUTED);
         h.setPadding(0, dp(2), 0, 0);
         ll.addView(h, lp(MP, WC));
         return ll;
@@ -522,10 +554,10 @@ public class MainActivity extends Activity {
         e.setText(value);
         e.setSingleLine(true);
         e.setTextSize(15);
-        e.setTextColor(DARK);
-        e.setHintTextColor(Color.parseColor("#9CA3AF"));
+        e.setTextColor(TEXT);
+        e.setHintTextColor(MUTED);
         e.setPadding(dp(12), 0, dp(12), 0);
-        e.setBackground(roundedStroke(Color.parseColor("#F3F4F6"), Color.parseColor("#E5E7EB"), dp(10)));
+        e.setBackground(roundedStroke(INPUT_BG, STROKE, dp(10)));
         int t = InputType.TYPE_CLASS_TEXT | (password
                 ? InputType.TYPE_TEXT_VARIATION_PASSWORD : InputType.TYPE_TEXT_VARIATION_NORMAL);
         e.setInputType(t);
@@ -544,19 +576,19 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(title);
         t.setTextSize(14);
-        t.setTextColor(DARK);
+        t.setTextColor(TEXT);
         text.addView(t, lp(MP, WC));
         TextView h = new TextView(this);
         h.setText(hint);
         h.setTextSize(11);
-        h.setTextColor(Color.parseColor("#9CA3AF"));
+        h.setTextColor(MUTED);
         text.addView(h, lp(MP, WC));
         row.addView(text, new LinearLayout.LayoutParams(0, WC, 1));
 
         TextView state = new TextView(this);
         state.setText("检查中");
         state.setTextSize(13);
-        state.setTextColor(GRAY);
+        state.setTextColor(SUB);
         state.setPadding(dp(8), dp(4), dp(2), dp(4));
         row.addView(state);
 
@@ -569,7 +601,7 @@ public class MainActivity extends Activity {
         TextView t = new TextView(this);
         t.setText(label);
         t.setTextSize(13);
-        t.setTextColor(BLUE);
+        t.setTextColor(ACCENT);
         t.setPadding(dp(8), dp(8), dp(8), dp(8));
         return t;
     }
@@ -582,7 +614,7 @@ public class MainActivity extends Activity {
         t.setTextColor(Color.WHITE);
         t.setGravity(Gravity.CENTER);
         t.setPadding(0, dp(13), 0, dp(13));
-        t.setBackground(rounded(BLUE, dp(14)));
+        t.setBackground(rounded(BTN_BLUE, dp(14)));
         return t;
     }
 
@@ -590,7 +622,7 @@ public class MainActivity extends Activity {
 
     private void setStatus(String s, int color) {
         statusText.setText(s);
-        statusText.setTextColor(color);
+        statusText.setTextColor(color == OK || color == WARN ? color : HERO_TEXT);
     }
 
     private void setMainEnabled(boolean on) {
@@ -605,11 +637,11 @@ public class MainActivity extends Activity {
             notifyOn = nm != null && nm.areNotificationsEnabled();
         }
         rowNotifyState.setText(notifyOn ? "已开启" : "去开启");
-        rowNotifyState.setTextColor(notifyOn ? GREEN : BLUE);
+        rowNotifyState.setTextColor(notifyOn ? OK : ACCENT);
 
         boolean keep = FnService.isRunning();
         rowKeepState.setText(keep ? "已开启" : "开启");
-        rowKeepState.setTextColor(keep ? GREEN : BLUE);
+        rowKeepState.setTextColor(keep ? OK : ACCENT);
 
         boolean battery = true;
         if (Build.VERSION.SDK_INT >= 23) {
@@ -617,11 +649,11 @@ public class MainActivity extends Activity {
             battery = pm != null && pm.isIgnoringBatteryOptimizations(getPackageName());
         }
         rowBatteryState.setText(battery ? "不限制" : "去设置");
-        rowBatteryState.setTextColor(battery ? GREEN : BLUE);
+        rowBatteryState.setTextColor(battery ? OK : ACCENT);
 
         boolean phone = hasPhoneStorage();
         rowPhoneState.setText(phone ? "已授权" : "去授权");
-        rowPhoneState.setTextColor(phone ? GREEN : BLUE);
+        rowPhoneState.setTextColor(phone ? OK : ACCENT);
     }
 
     /** Android 11+ 需要“所有文件访问权限”，低版本只需读外部存储。 */
@@ -696,7 +728,7 @@ public class MainActivity extends Activity {
     // ---------- 检测与安装 ----------
 
     private void runProbe() {
-        setStatus("正在检查设备…", BLUE);
+        setStatus("正在检查设备…", ACCENT);
         new Thread(() -> {
             DeviceInfo d = DeviceProbe.probe(this);
             Manifest m = Manifest.loadBundled(this);
@@ -719,7 +751,7 @@ public class MainActivity extends Activity {
     private void updateStoreNote() {
         if (storeNote == null || device == null) return;
         long pkg = DeviceProbe.reusablePackageBytes(this, device, manifest);
-        String base = "滑动选择，默认 8 GB；空间更大的手机自动提供 64 / 128 / 256 GB 等档位，灰色档位超出当前可用空间";
+        String base = "调整即时生效，无需重装";
         storeNote.setText(pkg > 0
                 ? String.format(java.util.Locale.US,
                         "已检测到之前下载的系统包（%.1f GiB），安装时直接复用、不会重新下载。%s",
@@ -796,7 +828,7 @@ public class MainActivity extends Activity {
             t.setText(c.title);
             t.setTextSize(13);
             t.setTypeface(null, Typeface.BOLD);
-            t.setTextColor(DARK);
+            t.setTextColor(TEXT);
             head.addView(t, new LinearLayout.LayoutParams(0, WC, 1f));
             TextView v = new TextView(this);
             v.setText(verdict);
@@ -808,7 +840,7 @@ public class MainActivity extends Activity {
             TextView req = new TextView(this);
             req.setText("要求：" + c.requirement);
             req.setTextSize(11);
-            req.setTextColor(GRAY);
+            req.setTextColor(SUB);
             req.setPadding(0, dp(2), 0, 0);
             body.addView(req, lp(MP, WC));
 
@@ -836,7 +868,7 @@ public class MainActivity extends Activity {
         if (device == null) return;
         boolean ok = device.isEligibleDevice();
         if (done) {
-            setStatus("fnOS 已安装，可进入后台", GREEN);
+            setStatus("fnOS 已安装，可进入后台", OK);
             btnMain.setText("重新安装 fnOS");
             btnOpen.setVisibility(View.VISIBLE);
             btnCopyLogin.setVisibility(View.VISIBLE);
@@ -845,7 +877,7 @@ public class MainActivity extends Activity {
             }
             showLanUrl();
         } else {
-            setStatus(ok ? "准备就绪，点下方按钮开始安装" : "这台设备暂不支持，详见设备检查", ok ? GREEN : RED);
+            setStatus(ok ? "准备就绪，点下方按钮开始安装" : "这台设备暂不支持，详见设备检查", ok ? OK : WARN);
             btnMain.setText("一键安装 fnOS");
             btnOpen.setVisibility(View.GONE);
             btnCopyLogin.setVisibility(View.GONE);
@@ -933,13 +965,13 @@ public class MainActivity extends Activity {
 
     /** 已安装后调整存储空间容量：更新卷声明并重启元数据桥，容量立即生效。 */
     private void applyQuota(int gb) {
-        setStatus("正在把存储空间上限调整为 " + gb + " GB…", BLUE);
+        setStatus("正在把存储空间上限调整为 " + gb + " GB…", ACCENT);
         new Thread(() -> {
             String r = LocalBuilder.applyQuota(this, gb);
             FnLog.i(this, "调整存储空间：" + r);
             ui.post(() -> {
                 Toast.makeText(this, r, Toast.LENGTH_LONG).show();
-                setStatus(done ? "fnOS 已安装，可进入后台" : "准备就绪，点下方按钮开始安装", GREEN);
+                setStatus(done ? "fnOS 已安装，可进入后台" : "准备就绪，点下方按钮开始安装", OK);
             });
         }).start();
     }
@@ -1000,7 +1032,7 @@ public class MainActivity extends Activity {
         final Uri source = local;
         new Thread(() -> {
             try {
-                ui.post(() -> setStatus("正在准备 fnOS " + active.fnosVersion + "…", BLUE));
+                ui.post(() -> setStatus("正在准备 fnOS " + active.fnosVersion + "…", ACCENT));
                 File localFile = null;
                 if (source != null) localFile = copyLocal(source);
                 final File pkg = localFile;
@@ -1012,10 +1044,10 @@ public class MainActivity extends Activity {
                             setStatus("正在下载 fnOS · " + pct + "%　"
                                     + downloaded / (1024 * 1024) + " / "
                                     + (total > 0 ? total / (1024 * 1024) : "?") + " MiB"
-                                    + (eta.isEmpty() ? "" : "　" + eta), BLUE);
+                                    + (eta.isEmpty() ? "" : "　" + eta), ACCENT);
                         }),
                         (index, text) -> ui.post(() -> {
-                            setStatus(text, BLUE);
+                            setStatus(text, ACCENT);
                             progress.setProgress(Math.max(0, Math.min(100, index * 20)));
                         }));
                 FnLog.i(this, result);
@@ -1023,7 +1055,7 @@ public class MainActivity extends Activity {
                 // 这里等 5666 真正监听上（最多 3 分钟）再进 WebUI；等不到也照样放行，WebUI 里会继续自动重试。
                 final Manifest readyM = active;
                 boolean ready = LocalBuilder.waitWebUiReady(readyM.webuiPort, 180000,
-                        (index, text) -> ui.post(() -> setStatus(text, BLUE)));
+                        (index, text) -> ui.post(() -> setStatus(text, ACCENT)));
                 FnLog.i(this, ready ? "飞牛后台 5666 已就绪" : "等待飞牛后台超时，转入自动重试");
                 ui.post(() -> {
                     busy = false;
@@ -1040,7 +1072,7 @@ public class MainActivity extends Activity {
                 ui.post(() -> {
                     busy = false;
                     progress.setVisibility(View.GONE);
-                    setStatus("安装未完成：" + shortMsg(e), RED);
+                    setStatus("安装未完成：" + shortMsg(e), WARN);
                     refreshDone();
                 });
             }
@@ -1067,7 +1099,7 @@ public class MainActivity extends Activity {
                 total += n;
                 if (total % (8 * 1024 * 1024) < 65536) {
                     final long copied = total;
-                    ui.post(() -> setStatus("正在导入本地系统包 · " + copied / (1024 * 1024) + " MiB", BLUE));
+                    ui.post(() -> setStatus("正在导入本地系统包 · " + copied / (1024 * 1024) + " MiB", ACCENT));
                 }
             }
         }

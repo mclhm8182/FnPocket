@@ -30,15 +30,18 @@ public class LogActivity extends Activity {
 
     private TextView body;
     private ScrollView scroll;
+    private boolean night = false;
+    private int C_BG, C_CARD, C_STROKE, C_TEXT, C_BTN_BG, C_BTN_TEXT;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("运行日志");
+        applyTheme();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#F5F6F8"));
+        root.setBackgroundColor(C_BG);
         root.setPadding(dp(14), dp(14), dp(14), dp(14));
 
         LinearLayout bar = new LinearLayout(this);
@@ -56,13 +59,14 @@ public class LogActivity extends Activity {
 
         scroll = new ScrollView(this);
         GradientDrawable card = new GradientDrawable();
-        card.setColor(Color.WHITE);
-        card.setCornerRadius(dp(12));
+        card.setColor(C_CARD);
+        card.setCornerRadius(dp(18));
+        card.setStroke(dp(1), C_STROKE);
         scroll.setBackground(card);
         body = new TextView(this);
         body.setTextSize(11);
         body.setTypeface(Typeface.MONOSPACE);
-        body.setTextColor(Color.parseColor("#1F2937"));
+        body.setTextColor(C_TEXT);
         body.setTextIsSelectable(true);
         body.setPadding(dp(12), dp(12), dp(12), dp(12));
         body.setLineSpacing(0, 1.15f);
@@ -74,10 +78,12 @@ public class LogActivity extends Activity {
         {
             android.view.Window w = getWindow();
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(Color.parseColor("#F5F6F8"));
+            w.setStatusBarColor(C_BG);
             android.view.View decor = w.getDecorView();
-            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
-                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(night
+                    ? (flags & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+                    : (flags | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR));
         }
 
         refresh.setOnClickListener(v -> load());
@@ -96,6 +102,18 @@ public class LogActivity extends Activity {
     protected void onResume() {
         super.onResume();
         load();
+    }
+
+    private void applyTheme() {
+        night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        C_BG = Color.parseColor(night ? "#0F172A" : "#F4F7FB");
+        C_CARD = Color.parseColor(night ? "#1E293B" : "#FFFFFF");
+        C_STROKE = Color.parseColor(night ? "#334155" : "#E6ECF3");
+        C_TEXT = Color.parseColor(night ? "#E2E8F0" : "#1F2937");
+        C_BTN_BG = Color.parseColor(night ? "#1E3A8A" : "#E8F0FE");
+        C_BTN_TEXT = Color.parseColor(night ? "#93C5FD" : "#1D4ED8");
     }
 
     private void load() {
@@ -640,9 +658,10 @@ public class LogActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setTextSize(13);
-        b.setTextColor(Color.parseColor("#1D4ED8"));
+        b.setTextColor(C_BTN_TEXT);
         b.setAllCaps(false);
-        b.setBackground(rounded(Color.parseColor("#E8F0FE"), dp(10)));
+        b.setPadding(dp(8), dp(10), dp(8), dp(10));
+        b.setBackground(rounded(C_BTN_BG, dp(14)));
         return b;
     }
 
