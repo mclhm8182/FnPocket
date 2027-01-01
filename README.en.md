@@ -95,7 +95,7 @@ The in-app setup guide checks these automatically, and failed checks say what is
 
 ## Getting started
 
-1. Grab the latest APK from [Releases](https://github.com/mclhm8182/FnPocket/releases) (currently `v0.7.58`), install it and open it (Android 8.0+, arm64-v8a). APKs ship only as release assets, not in the source tree.
+1. Grab the latest APK from [Releases](https://github.com/mclhm8182/FnPocket/releases), install it and open it (Android 8.0+, arm64-v8a). APKs ship only as release assets, not in the source tree.
 2. Follow the three steps on the welcome screen:
    - **Check device:** processor, system version, kernel, memory, storage, battery.
    - **Account and storage:** the fnOS account (user `admin`, a random 12-character password, copyable), a storage size on the slider, and the permission rows turned green.

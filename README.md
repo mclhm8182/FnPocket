@@ -95,7 +95,7 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 
 ## 快速开始
 
-1. 从 [Releases](https://github.com/mclhm8182/FnPocket/releases) 下载最新 APK（当前 `v0.7.58`）安装并打开（Android 8.0+、arm64-v8a）。APK 只发在 Release 附件里，仓库源码中不再放。
+1. 从 [Releases](https://github.com/mclhm8182/FnPocket/releases) 下载最新 APK 安装并打开（Android 8.0+、arm64-v8a）。APK 只发在 Release 附件里，仓库源码中不再放。
 2. 按首屏引导走完三步：
    - **设备自检**：处理器、系统版本、内核、内存、存储、电量，不通过的项直接说明原因。
    - **设好账户与存储**：「飞牛账户」里是用户名密码（默认 `admin`，密码随机 12 位，可复制）；滑块选存储空间；把「运行权限」几项点成绿色。
