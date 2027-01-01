@@ -388,9 +388,11 @@ public class WebUiActivity extends Activity {
                 // 导致最小化/关闭按钮留在屏幕外无法点击
                 // 通过 fnOS 自己的 CSS 变量给默认窗口赋视口尺寸，不用 width/height !important，
                 // 这样点“最大化”时 fnOS 自己的全屏尺寸仍能生效
-                + ".trim-ui__app-layout--window{--app-window-default-width:calc(100vw - 74px);"
-                + "--app-window-default-height:calc(100vh - 82px);max-width:none!important;"
-                + "max-height:none!important;border-radius:8px!important;}"
+                + ".trim-ui__app-layout--window.trim-ui__app-layout--window{"
+                + "--app-window-default-width:calc(100vw - 74px)!important;"
+                + "--app-window-default-height:calc(100vh - 82px)!important;"
+                + "max-width:calc(100vw - 8px)!important;max-height:calc(100vh - 32px)!important;"
+                + "border-radius:8px!important;}"
                 + ".base-TabPanel-root{min-width:0!important;}"
                 // 通用：系统设置/应用中心/下载等窗口的 220px 竖排菜单收窄，避免把内容挤成竖排字
                 + ".trim-ui__app-layout--body-active .base-TabsList-vertical{width:112px!important;padding:0 4px!important;}"
