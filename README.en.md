@@ -6,7 +6,7 @@
 
 <p align="center">
   Run fnOS, the NAS system from fn, on an Android phone inside an ordinary app.<br>
-  No flashing. No root. No CPU emulation.
+  No flashing. No root. Not a VM.
 </p>
 
 <p align="center">
@@ -55,7 +55,7 @@ Screenshots come from the dev setup (official rootfs under qemu) and the real ph
 
 ## How it works
 
-Phones and fn's NAS are both arm64, so only the kernel layer is replaced: PRoot emulates the system calls and mounts inside a normal app process, and the official system runs on top.
+Phones and fn's NAS are both arm64, so instructions run natively — no QEMU, no Box64. Only the kernel layer is replaced: PRoot emulates the system calls and mounts inside a normal app process, and the official system runs on top.
 
 - **PRoot stands in for `chroot`.** `ptrace` emulates `chroot`, `mount --bind` and UID 0. The gateway listens on 5665 and a storage metadata bridge forwards 5666 to it, avoiding ports 80/443 the app may not bind.
 - **Missing system calls filled in.** Android has no System V shared memory, so `libfnpocket-compat.so` emulates `shmget/shmat/shmdt/shmctl` and `shm_open` with mmap'ed shared files, and patches PRoot quirks around `/proc/self/exe`, `statx` and `SO_PEERCRED`.

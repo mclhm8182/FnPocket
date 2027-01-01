@@ -6,7 +6,7 @@
 
 <p align="center">
   在安卓手机上以普通 App 运行飞牛 fnOS。<br>
-  不刷机。不 Root。不模拟 CPU。
+  不刷机。不 Root。不是虚拟机。
 </p>
 
 <p align="center">
@@ -55,7 +55,7 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 
 ## 工作原理
 
-手机和飞牛 NAS 都是 arm64，所以只换掉内核那一层：系统调用与挂载由 PRoot 在普通 App 进程里模拟，其余照常跑官方系统。
+手机和飞牛 NAS 都是 arm64，指令原样执行，不经过 QEMU 或 Box64；只换掉内核那一层：系统调用与挂载由 PRoot 在普通 App 进程里模拟，其余照常跑官方系统。
 
 - **PRoot 顶替 `chroot`。** 用 `ptrace` 模拟 `chroot`、`mount --bind` 与 UID 0。网关改听 5665，对外 5666 由存储元数据桥转发，绕开 App 无权绑定的 80/443。
 - **补上 Android 缺的系统调用。** Android 没有 System V 共享内存，`libfnpocket-compat.so` 用 mmap 共享文件仿真 `shmget/shmat/shmdt/shmctl` 与 `shm_open`，顺带修正 PRoot 下 `/proc/self/exe`、`statx`、`SO_PEERCRED` 的偏差。
