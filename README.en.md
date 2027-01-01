@@ -22,7 +22,7 @@
 
 FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hundred-KB APK, tap once, and it downloads the official root filesystem from fn's server, unpacks it on the device, and starts it under a bundled PRoot user-space runtime — desktop, storage and file manager all work.
 
-> **Works on real hardware — on one phone so far.** As of v0.7.58, a Redmi Note 5 Pro (Android 17, arm64) finishes download, verification, unpacking and boot, signs in to the fnOS desktop, shows storage, and browses phone storage in the file manager. No other phone has been tested; hardware info, app center and downloads to other devices still have issues — see "Status by feature". A learning project only; do not store important data in it.
+> **Works on real hardware — on one phone so far.** As of v0.7.58, a Redmi Note 5 Pro (Android 17, arm64) finishes download, verification, unpacking and boot, signs in to the fnOS desktop, shows storage, and browses phone storage in the file manager. No other phone has been tested; incomplete hardware info, app-center cloud install failures and downloads to other devices are listed under "Status by feature". A learning project only; do not store important data in it.
 
 ## Screenshots
 
@@ -48,8 +48,8 @@ Screenshots come from the dev setup (official rootfs under qemu) and the real ph
 ## Not supported yet
 
 - **Docker, hardware transcoding, real disk management.** PRoot is a user-space runtime with no kernel mounts or hardware passthrough; storage is a directory volume whose size is a quota, so "create storage pool" (LVM/mkfs) does not work — a default volume is pre-created.
-- **App center.** Tapping it on a real phone still shows "failed to load"; 0.7.58 filled in volume metadata and install plumbing but this has not been confirmed on hardware.
-- **Incomplete hardware info.** CPU, memory, device name and device ID are blank or missing in the control panel (Android has no DMI), and Wi-Fi is shown as a wired port. 0.7.58 fixed the CPU / RAM readout; awaiting confirmation.
+- **App-center cloud install.** The page opens and lists apps fine, but installing from the cloud fails with `code 20001` (storage unavailable); local `.fpk` install is untested.
+- **Incomplete hardware info.** Since 0.7.58 CPU and memory show real values in the performance bars; device name and device ID are still missing (Android has no DMI), and Wi-Fi is shown as a wired port.
 - **Downloading files to other devices fails.** The file manager browses and shows phone storage, but downloading a file to a computer or another phone fails; not fixed.
 - **Daily driver.** Tested on one Redmi Note 5 Pro only, and 4 GB phones are a tight fit; do not store important data in it.
 
@@ -64,7 +64,7 @@ Phones and fn's NAS are both arm64, so only the kernel layer is replaced: PRoot 
 
 ## Status by feature
 
-Early features were verified by booting the official rootfs under qemu-aarch64 on an x86_64 host; from v0.7.23 on, the table below follows real Redmi Note 5 Pro results, with unconfirmed items marked "to be confirmed".
+Early features were verified by booting the official rootfs under qemu-aarch64 on an x86_64 host; from v0.7.23 on, the table below follows real Redmi Note 5 Pro results (clicked through item by item on 0.7.58).
 
 | Feature | Status | Notes |
 | --- | --- | --- |
@@ -74,8 +74,8 @@ Early features were verified by booting the official rootfs under qemu-aarch64 o
 | **Storage** | Works | Directory volume, capacity from the slider's quota, resizable |
 | **File manager (browsing)** | Works | Includes phone storage (requires "All files access"); photos and downloads visible |
 | **LAN access** | Works | `http://<phone-ip>:5666`, same backend as the in-app WebView |
-| **Hardware info** | Partial / to be confirmed | CPU, memory, device name and ID unreadable; Wi-Fi shown as a wired port. 0.7.58 fixed CPU / RAM; awaiting confirmation |
-| **App center** | Not working (to fix) | "Failed to load" on hardware; 0.7.58 changed volume metadata, awaiting confirmation |
+| **Hardware info** | Partly works | Since 0.7.58 CPU and memory are real values; device name and ID still missing; Wi-Fi shown as a wired port |
+| **App center** | Partly works | Page and list load fine; cloud install fails with `code 20001` (storage unavailable); local `.fpk` untested |
 | **Downloading files to other devices** | Not working (to fix) | Download fails in the browser |
 | **Docker, hardware transcoding, LVM disk management** | Not supported | PRoot has no kernel mounts or hardware passthrough |
 
@@ -137,7 +137,7 @@ Layout:
 FnPocket/
 ├── app/                  # Android wizard installer (Gradle, no third-party deps)
 │   └── src/main/assets/  # manifest.json, devices.json, fnpocket/ (compat shims, init script, fake NM, storage bridge)
-├── releases/             # historical APKs (v0.6.x and earlier); new builds ship on the Releases page only
+├── releases/             # no longer tracked (just a .gitkeep); every build is on the Releases page
 ├── scripts/              # optional advanced path: native partition flashing and device checks
 ├── devices/              # device profiles (whyred / alioth)
 └── docs/                 # app notes, porting guide, Mac guide, screenshots
