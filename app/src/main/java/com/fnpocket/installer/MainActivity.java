@@ -408,19 +408,30 @@ public class MainActivity extends Activity {
 
         // ② 权限
         LinearLayout permCard = card(null);
-        LinearLayout permHead = new LinearLayout(this);
-        permHead.setOrientation(LinearLayout.HORIZONTAL);
-        permHead.setGravity(Gravity.CENTER_VERTICAL);
-        permHead.addView(sectionTitle("运行权限", "保持后台常驻，锁屏不中断"),
-                new LinearLayout.LayoutParams(0, WC, 1f));
+        LinearLayout permText = new LinearLayout(this);
+        permText.setOrientation(LinearLayout.VERTICAL);
+        LinearLayout titleRow = new LinearLayout(this);
+        titleRow.setOrientation(LinearLayout.HORIZONTAL);
+        titleRow.setGravity(Gravity.CENTER_VERTICAL);
+        TextView permTitle = new TextView(this);
+        permTitle.setText("运行权限");
+        permTitle.setTextSize(15);
+        permTitle.setTextColor(TEXT);
+        permTitle.setTypeface(null, Typeface.BOLD);
+        titleRow.addView(permTitle, new LinearLayout.LayoutParams(0, WC, 1f));
         permSummary = new TextView(this);
-        permSummary.setTextSize(12);
+        permSummary.setTextSize(13);
         permSummary.setTypeface(Typeface.DEFAULT);
-        permSummary.setPadding(dp(10), dp(4), dp(10), dp(4));
-        permSummary.setBackground(rounded(Color.parseColor(night ? "#14332B" : "#ECFDF5"), dp(12)));
         permSummary.setTextColor(OK);
-        permHead.addView(permSummary, lp(WC, WC));
-        permCard.addView(permHead, lp(MP, WC));
+        titleRow.addView(permSummary, lp(WC, WC));
+        permText.addView(titleRow, lp(MP, WC));
+        TextView permHint = new TextView(this);
+        permHint.setText("保持后台常驻，锁屏不中断");
+        permHint.setTextSize(11);
+        permHint.setTextColor(MUTED);
+        permHint.setPadding(0, dp(2), 0, 0);
+        permText.addView(permHint, lp(MP, WC));
+        permCard.addView(permText, lp(MP, WC));
         rowNotifyState = permRow(permCard, "通知权限", "用于显示常驻运行通知", this::askNotify);
         rowKeepState = permRow(permCard, "后台保活", "前台服务 + 唤醒锁", this::toggleKeepAlive);
         rowBatteryState = permRow(permCard, "电池优化", "设为不限制，避免被系统回收", this::askBattery);
@@ -452,16 +463,28 @@ public class MainActivity extends Activity {
         btnMain.setAlpha(0.5f);
         root.addView(btnMain, lp(MP, WC));
 
-        // 次级操作
-        LinearLayout foot = new LinearLayout(this);
+        // 次级操作：与上下模块同款卡片，两个等宽入口由细分隔线区分
+        LinearLayout foot = card(null);
         foot.setOrientation(LinearLayout.HORIZONTAL);
-        foot.setGravity(Gravity.CENTER);
+        foot.setGravity(Gravity.CENTER_VERTICAL);
+        foot.setPadding(dp(8), dp(4), dp(8), dp(4));
         btnLocal = linkButton("导入本地系统包");
+        btnLocal.setGravity(Gravity.CENTER);
+        btnLocal.setTextSize(14);
+        btnLocal.setTextColor(TEXT);
+        btnLocal.setTypeface(Typeface.DEFAULT);
         TextView btnLog = linkButton("查看日志");
-        foot.addView(btnLocal);
-        foot.addView(btnLog);
+        btnLog.setGravity(Gravity.CENTER);
+        btnLog.setTextSize(14);
+        btnLog.setTextColor(TEXT);
+        btnLog.setTypeface(Typeface.DEFAULT);
+        foot.addView(btnLocal, new LinearLayout.LayoutParams(0, WC, 1f));
+        View footSep = new View(this);
+        footSep.setBackgroundColor(STROKE);
+        foot.addView(footSep, lp(dp(1), dp(20)));
+        foot.addView(btnLog, new LinearLayout.LayoutParams(0, WC, 1f));
         LinearLayout.LayoutParams flp = lp(MP, WC);
-        flp.topMargin = dp(6);
+        flp.topMargin = dp(10);
         root.addView(foot, flp);
 
         // 底部版本与项目仓库：与上方模块一致的卡片容器
@@ -698,10 +721,6 @@ public class MainActivity extends Activity {
         int ok = (notifyOn ? 1 : 0) + (keep ? 1 : 0) + (battery ? 1 : 0) + (phone ? 1 : 0);
         permSummary.setText(ok + " / 4 就绪");
         permSummary.setTextColor(ok == 4 ? OK : ACCENT);
-        permSummary.setBackground(rounded(
-                Color.parseColor(ok == 4
-                        ? (night ? "#14332B" : "#ECFDF5")
-                        : (night ? "#1E3A8A" : "#EFF6FF")), dp(12)));
     }
 
     /** Android 11+ 需要“所有文件访问权限”，低版本只需读外部存储。 */
