@@ -22,7 +22,7 @@
 
 FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hundred-KB APK, tap once, and it downloads the official root filesystem from fn's server, unpacks it on the device, and starts it under a bundled PRoot user-space runtime — desktop, storage and file manager all work.
 
-> **Works on real hardware — on one phone so far.** As of v0.7.58, a Redmi Note 5 Pro (Android 17, arm64) finishes download, verification, unpacking and boot, signs in to the fnOS desktop, shows storage, and browses phone storage in the file manager. No other phone has been tested; the wrong Wi-Fi port type, app-center cloud install failures and downloads to other devices are listed under "Status by feature". A learning project only; do not store important data in it.
+> **Works on real hardware — on one phone so far.** As of v0.7.58, a Redmi Note 5 Pro (Android 17, arm64) finishes download, verification, unpacking and boot, signs in to the fnOS desktop, shows storage, and browses phone storage in the file manager. Force-stop and relaunch, a full reboot, and a clean uninstall/reinstall all passed as well. No other phone has been tested; the wrong Wi-Fi port type, app-center cloud install failures and downloads to other devices are listed under "Status by feature". A learning project only; do not store important data in it.
 
 ## Screenshots
 
@@ -78,6 +78,8 @@ Early features were verified by booting the official rootfs under qemu-aarch64 o
 | **App center** | Partly works | Page and list load fine; cloud install fails with `code 20001` (storage unavailable); local `.fpk` untested |
 | **Downloading files to other devices** | Not working (to fix) | Download fails in the browser |
 | **Docker, hardware transcoding, LVM disk management** | Not supported | PRoot has no kernel mounts or hardware passthrough |
+
+Three regressions were run on v0.7.58 with the Redmi Note 5 Pro: force-stop and relaunch, a full reboot, and uninstall/reinstall (equivalent to a fresh download, verify, unpack and start). All three reached the desktop again.
 
 ## Requirements
 
