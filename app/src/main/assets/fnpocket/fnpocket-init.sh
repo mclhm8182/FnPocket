@@ -250,9 +250,11 @@ touch /etc/shadow /etc/group 2>/dev/null && log "touched /etc/shadow /etc/group 
 
 # 登记存储空间 1 到 fnOS 的 PostgreSQL（mount 表 + user_storage 授权）
 cat > /tmp/fnpocket-vol.sql <<'SQL'
+UPDATE public.mount SET uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' WHERE id = 1;
 INSERT INTO public.mount (id, uuid, comment)
 SELECT 1, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', '存储空间1'
 WHERE NOT EXISTS (SELECT 1 FROM public.mount WHERE id = 1 OR uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0');
+UPDATE public.user_storage SET stor_uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' WHERE uid = 1000;
 INSERT INTO public.user_storage (uid, stor_uuid)
 SELECT 1000, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 WHERE NOT EXISTS (SELECT 1 FROM public.user_storage WHERE uid = 1000 AND stor_uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0');

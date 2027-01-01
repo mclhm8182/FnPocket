@@ -10,8 +10,8 @@ android {
         applicationId 'com.fnpocket.installer'
         minSdk 26
         targetSdk 34
-        versionCode 215
-        versionName '0.7.181'
+        versionCode 218
+        versionName '0.7.184'
     }
 
     def releaseStore = rootProject.file('fnpocket-release.jks')
