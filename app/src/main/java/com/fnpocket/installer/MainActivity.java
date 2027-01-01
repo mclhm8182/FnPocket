@@ -83,6 +83,7 @@ public class MainActivity extends Activity {
     private TextView rowKeepState;
     private TextView rowBatteryState;
     private TextView rowPhoneState;
+    private TextView permSummary;
     private TextView btnMain;
     private TextView btnLocal;
     private TextView lanView;
@@ -247,6 +248,7 @@ public class MainActivity extends Activity {
         lanRow.setPadding(dp(3), 0, 0, dp(2));
         lanView = new TextView(this);
         lanView.setTextSize(13);
+        lanView.setTypeface(Typeface.DEFAULT);
         lanView.setTextColor(ACCENT);
         lanView.setSingleLine(true);
         lanView.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -406,7 +408,19 @@ public class MainActivity extends Activity {
 
         // ② 权限
         LinearLayout permCard = card(null);
-        permCard.addView(sectionTitle("运行权限", "保持后台常驻，锁屏不中断"), lp(MP, WC));
+        LinearLayout permHead = new LinearLayout(this);
+        permHead.setOrientation(LinearLayout.HORIZONTAL);
+        permHead.setGravity(Gravity.CENTER_VERTICAL);
+        permHead.addView(sectionTitle("运行权限", "保持后台常驻，锁屏不中断"),
+                new LinearLayout.LayoutParams(0, WC, 1f));
+        permSummary = new TextView(this);
+        permSummary.setTextSize(12);
+        permSummary.setTypeface(Typeface.DEFAULT);
+        permSummary.setPadding(dp(10), dp(4), dp(10), dp(4));
+        permSummary.setBackground(rounded(Color.parseColor(night ? "#14332B" : "#ECFDF5"), dp(12)));
+        permSummary.setTextColor(OK);
+        permHead.addView(permSummary, lp(WC, WC));
+        permCard.addView(permHead, lp(MP, WC));
         rowNotifyState = permRow(permCard, "通知权限", "用于显示常驻运行通知", this::askNotify);
         rowKeepState = permRow(permCard, "后台保活", "前台服务 + 唤醒锁", this::toggleKeepAlive);
         rowBatteryState = permRow(permCard, "电池优化", "设为不限制，避免被系统回收", this::askBattery);
@@ -461,6 +475,7 @@ public class MainActivity extends Activity {
         TextView verText = new TextView(this);
         verText.setText("版本 " + BuildConfig.VERSION_NAME);
         verText.setTextSize(14);
+        verText.setTypeface(Typeface.DEFAULT);
         verText.setTextColor(TEXT);
         footInfo.addView(verText, new LinearLayout.LayoutParams(0, WC, 1f));
 
@@ -476,6 +491,7 @@ public class MainActivity extends Activity {
         TextView repoLink = new TextView(this);
         repoLink.setText("GitHub 仓库");
         repoLink.setTextSize(14);
+        repoLink.setTypeface(Typeface.DEFAULT);
         repoLink.setTextColor(TEXT);
         repoLink.setPadding(dp(6), 0, 0, 0);
         repo.addView(repoLink, lp(WC, WC));
@@ -678,6 +694,14 @@ public class MainActivity extends Activity {
         boolean phone = hasPhoneStorage();
         rowPhoneState.setText(phone ? "已授权" : "去授权");
         rowPhoneState.setTextColor(phone ? OK : ACCENT);
+
+        int ok = (notifyOn ? 1 : 0) + (keep ? 1 : 0) + (battery ? 1 : 0) + (phone ? 1 : 0);
+        permSummary.setText(ok + " / 4 就绪");
+        permSummary.setTextColor(ok == 4 ? OK : ACCENT);
+        permSummary.setBackground(rounded(
+                Color.parseColor(ok == 4
+                        ? (night ? "#14332B" : "#ECFDF5")
+                        : (night ? "#1E3A8A" : "#EFF6FF")), dp(12)));
     }
 
     /** Android 11+ 需要“所有文件访问权限”，低版本只需读外部存储。 */
