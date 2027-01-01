@@ -256,10 +256,18 @@ public class WebUiActivity extends Activity {
             return true;
         });
         fab.post(() -> {
-            if (fabLp.leftMargin == Integer.MAX_VALUE / 2) {
-                fabLp.leftMargin = Math.max(spacing, frame.getWidth() - fab.getWidth() - spacing);
-                fabLp.topMargin = Math.max(dp(48), frame.getHeight() - fab.getHeight() - dp(56));
+            // 横竖屏切换后画布宽高变化：把记忆位置钳制回可见区域，避免横屏坐标在竖屏下跑出屏幕
+            int maxX = Math.max(spacing, frame.getWidth() - fab.getWidth() - spacing);
+            int maxY = Math.max(dp(48), frame.getHeight() - fab.getHeight() - dp(56));
+            int x = fabLp.leftMargin == Integer.MAX_VALUE / 2
+                    ? maxX : Math.max(spacing, Math.min(maxX, fabLp.leftMargin));
+            int y = fabLp.topMargin == Integer.MAX_VALUE / 2
+                    ? maxY : Math.max(dp(48), Math.min(maxY, fabLp.topMargin));
+            if (x != fabLp.leftMargin || y != fabLp.topMargin) {
+                fabLp.leftMargin = x;
+                fabLp.topMargin = y;
                 fab.setLayoutParams(fabLp);
+                sp.edit().putInt("fab_x", x).putInt("fab_y", y).apply();
             }
         });
         buildOfflineView();

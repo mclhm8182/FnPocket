@@ -75,6 +75,7 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
 
     private TextView statusText;
+    private LinearLayout statusCard;
     private ProgressBar progress;
     private TextView checkSummary;
     private LinearLayout checkList;
@@ -83,7 +84,6 @@ public class MainActivity extends Activity {
     private TextView rowBatteryState;
     private TextView rowPhoneState;
     private TextView btnMain;
-    private TextView btnOpen;
     private TextView btnLocal;
     private TextView lanView;
     private TextView storeNote;
@@ -157,7 +157,7 @@ public class MainActivity extends Activity {
         root.addView(hero, lp(MP, WC));
 
         // 状态卡
-        LinearLayout statusCard = card(HERO_BG);
+        statusCard = card(HERO_BG);
         statusText = new TextView(this);
         statusText.setText("正在检查设备…");
         statusText.setTextSize(14);
@@ -172,13 +172,7 @@ public class MainActivity extends Activity {
         plp.topMargin = dp(8);
         statusCard.addView(progress, plp);
         root.addView(statusCard, cardLp());
-        // 已安装的「打开飞牛后台」主按钮放在状态卡正下方，不用滑到底部再找
-        btnOpen = primaryButton("打开飞牛后台");
-        btnOpen.setBackground(rounded(BTN_GREEN, dp(14)));
-        btnOpen.setVisibility(View.GONE);
-        LinearLayout.LayoutParams olp = lp(MP, WC);
-        olp.bottomMargin = dp(10);
-        root.addView(btnOpen, olp);
+        // 状态卡本身即主入口：已安装后直接点它进后台，不再另放一个重复的按钮
         statusCard.setOnClickListener(v -> {
             if (done) openWebUi(false);
         });
@@ -192,13 +186,52 @@ public class MainActivity extends Activity {
         passEdit = input("密码", Prefs.pass(this), true);
         accCard.addView(passEdit, inputLp());
 
+        // 局域网地址与一键复制紧跟账号密码，统一放在「飞牛账户」卡片内
+        LinearLayout lanRow = new LinearLayout(this);
+        lanRow.setOrientation(LinearLayout.HORIZONTAL);
+        lanRow.setGravity(Gravity.CENTER_VERTICAL);
+        lanRow.setPadding(dp(2), dp(8), dp(2), dp(2));
+        lanView = new TextView(this);
+        lanView.setTextSize(12);
+        lanView.setTextColor(ACCENT);
+        lanView.setSingleLine(true);
+        lanView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        lanView.setVisibility(View.GONE);
+        lanRow.addView(lanView, new LinearLayout.LayoutParams(0, WC, 1f));
+        btnCopyLogin = linkButton("复制全部");
+        btnCopyLogin.setTextSize(12);
+        btnCopyLogin.setPadding(dp(10), dp(4), dp(2), dp(4));
+        btnCopyLogin.setVisibility(View.GONE);
+        btnCopyLogin.setOnClickListener(v -> copyLoginInfo());
+        lanRow.addView(btnCopyLogin, lp(WC, WC));
+        accCard.addView(lanRow, lp(MP, WC));
+
         LinearLayout passRow = new LinearLayout(this);
         passRow.setOrientation(LinearLayout.HORIZONTAL);
         passRow.setGravity(Gravity.CENTER_VERTICAL);
         TextView gen = linkButton("随机生成");
-        TextView show = linkButton("显示密码");
         passRow.addView(gen);
-        passRow.addView(show);
+        // 密码框右侧眼睛图标：点击切换明文/密文，与下方「显示密码」保持同步
+        final Runnable togglePass = () -> {
+            passVisible = !passVisible;
+            passEdit.setInputType(InputType.TYPE_CLASS_TEXT | (passVisible
+                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
+                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
+            passEdit.setSelection(passEdit.getText().length());
+            passEdit.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
+                    getDrawable(passVisible ? R.drawable.ic_eye : R.drawable.ic_eye_off), null);
+        };
+        passEdit.setCompoundDrawablesRelativeWithIntrinsicBounds(null, null,
+                getDrawable(R.drawable.ic_eye_off), null);
+        passEdit.setCompoundDrawablePadding(dp(10));
+        passEdit.setOnTouchListener((v, ev) -> {
+            if (ev.getAction() == android.view.MotionEvent.ACTION_UP
+                    && ev.getX() >= passEdit.getWidth() - passEdit.getPaddingRight() - dp(32)) {
+                togglePass.run();
+                return true;
+            }
+            return false;
+        });
         LinearLayout.LayoutParams prlp = lp(MP, WC);
         prlp.topMargin = dp(4);
         accCard.addView(passRow, prlp);
@@ -246,14 +279,6 @@ public class MainActivity extends Activity {
         gen.setOnClickListener(v -> {
             passEdit.setText(Prefs.randomPassword());
             Prefs.save(this, userEdit.getText().toString().trim(), passEdit.getText().toString());
-        });
-        show.setOnClickListener(v -> {
-            passVisible = !passVisible;
-            passEdit.setInputType(InputType.TYPE_CLASS_TEXT | (passVisible
-                    ? InputType.TYPE_TEXT_VARIATION_VISIBLE_PASSWORD
-                    : InputType.TYPE_TEXT_VARIATION_PASSWORD));
-            passEdit.setSelection(passEdit.getText().length());
-            show.setText(passVisible ? "隐藏密码" : "显示密码");
         });
 
         // ①.5 存储空间大小：读取手机真实可用空间，用滑动条按档位选择（小空间 4/8/16/32，大空间自动扩展）
@@ -403,24 +428,6 @@ public class MainActivity extends Activity {
         btnMain.setAlpha(0.5f);
         root.addView(btnMain, lp(MP, WC));
 
-        lanView = new TextView(this);
-        lanView.setTextSize(12);
-        lanView.setTextColor(SUB);
-        lanView.setGravity(Gravity.CENTER);
-        lanView.setPadding(0, dp(10), 0, 0);
-        lanView.setVisibility(View.GONE);
-        root.addView(lanView, lp(MP, WC));
-
-        // 装好后一键复制登录信息（局域网地址 + 账号 + 密码），方便其他设备/电脑登录这台 NAS
-        btnCopyLogin = linkButton("复制登录信息（地址 · 账号 · 密码）");
-        btnCopyLogin.setTextSize(14);
-        btnCopyLogin.setGravity(Gravity.CENTER);
-        btnCopyLogin.setVisibility(View.GONE);
-        btnCopyLogin.setOnClickListener(v -> copyLoginInfo());
-        LinearLayout.LayoutParams clp = lp(MP, WC);
-        clp.topMargin = dp(2);
-        root.addView(btnCopyLogin, clp);
-
         // 次级操作
         LinearLayout foot = new LinearLayout(this);
         foot.setOrientation(LinearLayout.HORIZONTAL);
@@ -476,9 +483,10 @@ public class MainActivity extends Activity {
 
         btnMain.setOnClickListener(v -> startInstall(null));
         btnLocal.setOnClickListener(v -> pickLocalPackage());
-        btnOpen.setOnClickListener(v -> openWebUi(false));
         btnLog.setOnClickListener(v -> startActivity(new Intent(this, LogActivity.class)));
 
+        // 已安装且用户没有手动关闭过时，启动/更新 APK 自动恢复常驻保活
+        if (LocalBuilder.isBuilt(this) && Prefs.keepAlive(this)) FnService.start(this);
         runProbe();
     }
 
@@ -625,7 +633,11 @@ public class MainActivity extends Activity {
 
     private void setStatus(String s, int color) {
         statusText.setText(s);
-        statusText.setTextColor(color == OK || color == WARN ? color : HERO_TEXT);
+        boolean ready = done && color == OK;
+        statusCard.setBackground(rounded(ready ? BTN_GREEN : HERO_BG, dp(18)));
+        statusText.setTextColor(ready ? Color.WHITE
+                : (color == WARN ? WARN : HERO_TEXT));
+        statusCard.setClickable(done);
     }
 
     private void setMainEnabled(boolean on) {
@@ -701,8 +713,10 @@ public class MainActivity extends Activity {
     private void toggleKeepAlive() {
         if (FnService.isRunning()) {
             FnService.stop(this);
+            Prefs.setKeepAlive(this, false);
             Toast.makeText(this, "已关闭后台保活", Toast.LENGTH_SHORT).show();
         } else {
+            Prefs.setKeepAlive(this, true);
             FnService.start(this);
         }
         ui.postDelayed(this::refreshPermRows, 300);
@@ -871,10 +885,9 @@ public class MainActivity extends Activity {
         if (device == null) return;
         boolean ok = device.isEligibleDevice();
         if (done) {
-            setStatus("fnOS 已安装，可进入后台", OK);
+            setStatus("fnOS 已安装 · 点击进入后台  ›", OK);
             btnMain.setText("重新安装 fnOS");
-            btnOpen.setVisibility(View.VISIBLE);
-            btnCopyLogin.setVisibility(View.VISIBLE);
+                        btnCopyLogin.setVisibility(View.VISIBLE);
             if (storeNote != null) {
                 storeNote.setText("已安装：拖动滑块即时调整「存储空间 1」容量上限，无需重装");
             }
@@ -882,13 +895,20 @@ public class MainActivity extends Activity {
         } else {
             setStatus(ok ? "准备就绪，点下方按钮开始安装" : "这台设备暂不支持，详见设备检查", ok ? OK : WARN);
             btnMain.setText("一键安装 fnOS");
-            btnOpen.setVisibility(View.GONE);
-            btnCopyLogin.setVisibility(View.GONE);
+                        btnCopyLogin.setVisibility(View.GONE);
             lanView.setVisibility(View.GONE);
         }
         setMainEnabled(ok && !busy);
         btnLocal.setEnabled(!busy);
         btnLocal.setAlpha(busy ? 0.4f : 1f);
+    }
+
+    private String hostOf(String url) {
+        try {
+            return Uri.parse(url).getHost();
+        } catch (Exception e) {
+            return url;
+        }
     }
 
     private String lanUrl() {
@@ -904,12 +924,13 @@ public class MainActivity extends Activity {
             lanView.setVisibility(View.GONE);
             return;
         }
-        lanView.setText("同一局域网访问：" + url + "（点击复制）");
+        lanView.setText("局域网 IP：" + hostOf(url) + "（点击复制 IP）");
         lanView.setVisibility(View.VISIBLE);
         lanView.setOnClickListener(v -> {
             ClipboardManager cm = (ClipboardManager) getSystemService(Context.CLIPBOARD_SERVICE);
-            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("fnOS", url));
-            Toast.makeText(this, "已复制 " + url, Toast.LENGTH_SHORT).show();
+            String ip = hostOf(url);
+            if (cm != null) cm.setPrimaryClip(ClipData.newPlainText("fnOS IP", ip));
+            Toast.makeText(this, "已复制 IP " + ip, Toast.LENGTH_SHORT).show();
         });
     }
 
@@ -974,7 +995,7 @@ public class MainActivity extends Activity {
             FnLog.i(this, "调整存储空间：" + r);
             ui.post(() -> {
                 Toast.makeText(this, r, Toast.LENGTH_LONG).show();
-                setStatus(done ? "fnOS 已安装，可进入后台" : "准备就绪，点下方按钮开始安装", OK);
+                setStatus(done ? "fnOS 已安装 · 点击进入后台  ›" : "准备就绪，点下方按钮开始安装", OK);
             });
         }).start();
     }
@@ -1020,12 +1041,12 @@ public class MainActivity extends Activity {
         dlEta = "";
         setMainEnabled(false);
         btnLocal.setEnabled(false);
-        btnOpen.setVisibility(View.GONE);
-        progress.setVisibility(View.VISIBLE);
+                progress.setVisibility(View.VISIBLE);
         progress.setProgress(0);
 
         // 首次安装把通知和保活一并拉起
         if (Build.VERSION.SDK_INT >= 33) askNotify();
+        Prefs.setKeepAlive(this, true);
         FnService.start(this);
 
         final Manifest m = resolveManifest(manifest);
