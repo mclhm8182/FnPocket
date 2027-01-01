@@ -397,6 +397,48 @@ public class MainActivity extends Activity {
         flp.topMargin = dp(6);
         root.addView(foot, flp);
 
+        // 底部版本与项目仓库：官方 GitHub 图标 + 蓝色可点链接
+        View footDivider = new View(this);
+        footDivider.setBackgroundColor(Color.parseColor("#E5E7EB"));
+        LinearLayout.LayoutParams fdLp = lp(MP, dp(1));
+        fdLp.topMargin = dp(18);
+        root.addView(footDivider, fdLp);
+
+        LinearLayout footInfo = new LinearLayout(this);
+        footInfo.setOrientation(LinearLayout.HORIZONTAL);
+        footInfo.setGravity(Gravity.CENTER_VERTICAL);
+        footInfo.setPadding(dp(4), dp(12), dp(4), dp(6));
+        TextView verText = new TextView(this);
+        verText.setText("FnPocket v" + BuildConfig.VERSION_NAME);
+        verText.setTextSize(12);
+        verText.setTextColor(GRAY);
+        footInfo.addView(verText, new LinearLayout.LayoutParams(0, WC, 1f));
+
+        String repoUrl = "https://github.com/mclhm8182/FnPocket";
+        LinearLayout repo = new LinearLayout(this);
+        repo.setOrientation(LinearLayout.HORIZONTAL);
+        repo.setGravity(Gravity.CENTER_VERTICAL);
+        repo.setPadding(dp(10), dp(6), dp(4), dp(6));
+        android.widget.ImageView ghIcon = new android.widget.ImageView(this);
+        ghIcon.setImageResource(R.drawable.ic_github);
+        repo.addView(ghIcon, lp(WC, WC));
+        TextView repoLink = new TextView(this);
+        android.text.SpannableString ss = new android.text.SpannableString("GitHub 仓库");
+        ss.setSpan(new android.text.style.UnderlineSpan(), 0, ss.length(), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE);
+        repoLink.setText(ss);
+        repoLink.setTextSize(13);
+        repoLink.setTextColor(Color.parseColor("#1D4ED8"));
+        repoLink.setPadding(dp(6), 0, 0, 0);
+        repo.addView(repoLink, lp(WC, WC));
+        repo.setOnClickListener(v -> {
+            try {
+                startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(repoUrl)));
+            } catch (Exception ignored) {
+            }
+        });
+        footInfo.addView(repo, lp(WC, WC));
+        root.addView(footInfo, lp(MP, WC));
+
         btnMain.setOnClickListener(v -> startInstall(null));
         btnLocal.setOnClickListener(v -> pickLocalPackage());
         btnOpen.setOnClickListener(v -> openWebUi(false));

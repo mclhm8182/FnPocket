@@ -243,6 +243,12 @@ final class LocalBuilder {
                     "[{\"name\":\"存储空间1\",\"mount\":\"/vol1\","
                             + "\"uuid\":\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\","
                             + "\"quotaGb\":" + Prefs.storeGb(ctx) + "}]");
+        } else {
+            String vtxt = readAll(volumes);
+            if (vtxt.contains("trim_5820d4ef4ba069788796a5b4c3d2e1f0")) {
+                writeText(volumes, vtxt.replace("trim_5820d4ef4ba069788796a5b4c3d2e1f0",
+                        "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"));
+            }
         }
 
         // 安装阶段就预置默认存储空间 1 的卷目录（rootfs 私有目录，占用手机内部存储空间），
@@ -311,6 +317,17 @@ final class LocalBuilder {
             copyAsset(ctx, "fnpocket/libtrimrpc-orig-014.so", new File(trimLib, "libtrimrpc.so.0.1.4"));
         }
 
+        // 官方核心二进制自检还原：容器内 /usr/trim/bin 可能被历史实验补丁改写并残留，
+        // 用已缓存的官方 rootfs 包按单文件还原，避免 502 / 启动崩溃。
+        File pkg = findRootfsPackage(ctx);
+        if (pkg != null) {
+            restoreOfficial(ctx, rootfs, pkg, "usr/trim/bin/trim_app_center", 105555792L,
+                    "964df20972cd505cd466a87a003bb410e24724af0cd6ae378ded1a418fd69153");
+            restoreOfficial(ctx, rootfs, pkg, "usr/trim/bin/sysinfo_service", 1119016L,
+                    "a38118cd6bcae74552a7c5e0376ba36ece6bfe83b30dbdcd9c68033fad64b66c");
+        }
+        // patchAppCenterVolumes(ctx, rootfs); // 诊断期暂关
+
         // 元数据桥（Python 包，放 usr/local/lib/fnpocket/fnos_bridge）
         File bridge = new File(rootfs, "usr/local/lib/fnpocket/fnos_bridge");
         if (!bridge.isDirectory() && !bridge.mkdirs()) throw new Exception("无法创建 fnos_bridge 目录");
@@ -342,6 +359,56 @@ final class LocalBuilder {
         Shell.sh("chmod 600 '" + r + "/etc/ssl/private/ssl-cert-snakeoil.key' 2>/dev/null; "
                 + "chown -R 105:116 '" + r + "/var/lib/postgresql' '" + runPg.getAbsolutePath() + "' 2>/dev/null; "
                 + "chown 105:116 '" + r + "/etc/ssl/private/ssl-cert-snakeoil.key' 2>/dev/null; true");
+    }
+
+    /** 找已下载的官方 rootfs 压缩包（公共 Download/FnPocket 优先，其次私有缓存） */
+    private static File findRootfsPackage(Context ctx) {
+        File[] dirs = {packageDir(ctx), new File(ctx.getFilesDir(), "fnos/cache")};
+        for (File d : dirs) {
+            if (d == null || !d.isDirectory()) continue;
+            File[] fs = d.listFiles();
+            if (fs == null) continue;
+            for (File f : fs) {
+                if (f.isFile() && f.getName().endsWith(".bin") && f.length() > 100000000L) return f;
+            }
+        }
+        return null;
+    }
+
+    private static String sha256(File f) {
+        try {
+            java.security.MessageDigest md = java.security.MessageDigest.getInstance("SHA-256");
+            try (InputStream in = new java.io.FileInputStream(f)) {
+                byte[] buf = new byte[65536];
+                int n;
+                while ((n = in.read(buf)) > 0) md.update(buf, 0, n);
+            }
+            StringBuilder sb = new StringBuilder();
+            for (byte b : md.digest()) sb.append(String.format("%02x", b & 0xff));
+            return sb.toString();
+        } catch (Exception e) {
+            return "";
+        }
+    }
+
+    /** 校验官方二进制，损坏/被补丁时从缓存的官方 rootfs 包单文件还原 */
+    private static void restoreOfficial(Context ctx, File rootfs, File pkg, String entry,
+                                        long officialSize, String officialSha256) {
+        File out = new File(rootfs, entry);
+        if (out.isFile() && out.length() == officialSize && officialSha256.equals(sha256(out))) return;
+        File tmp = new File(out.getAbsolutePath() + ".restore");
+        String cmd = "tar -xzOf '" + pkg.getAbsolutePath() + "' './" + entry + "' > '" + tmp.getAbsolutePath() + "'";
+        Shell.Result r = Shell.sh(cmd);
+        if (!r.ok() || !tmp.isFile() || tmp.length() != officialSize
+                || !officialSha256.equals(sha256(tmp))) {
+            FnLog.w(ctx, "还原官方二进制失败：" + entry + " " + r.output);
+            tmp.delete();
+            return;
+        }
+        tmp.renameTo(out);
+        out.setReadable(true, false);
+        out.setExecutable(true, false);
+        FnLog.i(ctx, "已还原官方二进制：" + entry);
     }
 
     private static void copyAsset(Context ctx, String name, File out) throws Exception {
@@ -377,6 +444,16 @@ final class LocalBuilder {
                 "{\"schema\":{\"http\":{\"port\":5665},\"https\":{\"port\":15667}},"
                         + "\"force_https\":false,\"redirect\":false}");
         writeText(new File(etc, "network_gateway_cert.conf"), "[]");
+    }
+
+    private static String readAll(File f) throws IOException {
+        try (InputStream in = new java.io.FileInputStream(f);
+             java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream()) {
+            byte[] buf = new byte[8192];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toString("UTF-8");
+        }
     }
 
     private static void writeText(File f, String text) throws Exception {
@@ -654,7 +731,7 @@ final class LocalBuilder {
      * 否则界面只会显示这句没有信息量的结尾。
      */
     static String lastContainerError(Context ctx) {
-        String[] names = {"postgres.log", "init.log"};
+        String[] names = {"init.log", "postgres.log"};
         File dir = new File(ctx.getFilesDir(), "fnos/logs");
         for (String n : names) {
             File f = new File(dir, n);
@@ -667,8 +744,11 @@ final class LocalBuilder {
                 String[] lines = new String(buf, "UTF-8").split("\n");
                 for (int i = lines.length - 1; i >= 0; i--) {
                     String t = lines[i].trim();
+                    if (isBenignBootLine(t)) continue;
                     if (t.contains("FATAL:") || t.contains("ERROR:") || t.contains("PANIC:")
-                            || t.contains("Permission denied") || t.contains("Function not implemented")) {
+                            || t.contains("Permission denied") || t.contains("Function not implemented")
+                            || t.contains("Aborted") || t.contains("Bus error")
+                            || t.contains("segmentation fault") || t.contains("Uncaught")) {
                         StringBuilder sb = new StringBuilder(shorten(t));
                         if (i + 1 < lines.length) {
                             String nx = lines[i + 1].trim();
@@ -679,15 +759,26 @@ final class LocalBuilder {
                         return sb.toString();
                     }
                 }
-                for (int i = lines.length - 1; i >= 0; i--) {
-                    String t = lines[i].trim();
-                    if (t.isEmpty() || t.contains("database system is shut down")) continue;
-                    return shorten(t);
-                }
             } catch (Exception ignored) {
             }
         }
         return "";
+    }
+
+    /** 启动期正常且无害的提示，不当成“容器报错”吓唬用户 */
+    private static boolean isBenignBootLine(String t) {
+        return t.contains("the database system is starting up")
+                || t.contains("the database system is not yet accepting connections")
+                || t.contains("the database system was interrupted")
+                || t.contains("the database system was shut down")
+                || t.contains("the database system is ready")
+                || t.contains("database system was not properly shut down")
+                || t.contains("automatic recovery in progress")
+                || t.contains("starting PostgreSQL")
+                || t.contains("checkpoint starting")
+                || t.contains("checkpoint complete")
+                || t.contains("could not connect to server")
+                || t.contains("pg_isready");
     }
 
     private static String shorten(String t) {

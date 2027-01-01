@@ -21,9 +21,16 @@ public class WebUiActivity extends Activity {
     private ProgressBar bar;
     private android.widget.FrameLayout frame;
     private View offline;
+    private android.widget.TextView offlineTitle;
     private android.widget.TextView offlineDetail;
+    private android.widget.Button retryBtn;
+    private ProgressBar waitBar;
+    private android.widget.TextView waitHint;
     private String currentUrl = "http://127.0.0.1:5666";
     private boolean offlineShown = false;
+    private volatile boolean backendReady = false;
+    private int probeOk = 0;
+    private boolean loadFailed = false;
     private long lastErrorAt = 0;
     private int waitedSec = 0;
     private int restartTries = 0;
@@ -34,9 +41,9 @@ public class WebUiActivity extends Activity {
             if (!offlineShown || isFinishing()) return;
             waitedSec++;
             updateOfflineText();
-            if (restartTries < 5 && waitedSec % 8 == 0) {
+            if (!backendReady && restartTries < 5 && waitedSec % 8 == 0) {
                 // 容器可能被杀或没起来：后台探一次，真没进程就按现有脚本重新拉起；
-                // 连续 5 次都拉不起来就停手，避免每 6 秒反复 nohup 刷屏，改为提示看日志
+                // 连续 5 次都拉不起来就停手，改为提示看日志
                 new Thread(() -> {
                     if (LocalBuilder.isContainerRunning(WebUiActivity.this)) return;
                     restartTries++;
@@ -44,10 +51,44 @@ public class WebUiActivity extends Activity {
                     LocalBuilder.startContainerOnly(WebUiActivity.this);
                 }).start();
             }
-            if (web != null) web.loadUrl(currentUrl);
+            // 只在后端真正能返回 200 非空响应时才让 WebView 加载，避免加载中反复闪现
+            // Chromium 的“网页无法打开 / ERR_EMPTY_RESPONSE”错误页
+            if (!backendReady) new Thread(WebUiActivity.this::probeBackend).start();
             handler.postDelayed(this, 1500);
         }
     };
+
+    /** 轻量探测 5666 是否真正就绪；就绪后才切回 WebView，期间等待层始终盖住页面 */
+    private void probeBackend() {
+        try {
+            java.net.HttpURLConnection c = (java.net.HttpURLConnection)
+                    new java.net.URL("http://127.0.0.1:5666/").openConnection();
+            c.setConnectTimeout(800);
+            c.setReadTimeout(1200);
+            c.setInstanceFollowRedirects(false);
+            int code = c.getResponseCode();
+            java.io.InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
+            byte[] buf = new byte[64];
+            int n = in == null ? 0 : in.read(buf);
+            c.disconnect();
+            if (code == 200 && n > 0) {
+                // 连续两次探测都成功才认为后端稳定，避免服务刚起又抖一下导致加载失败
+                if (++probeOk >= 2) {
+                    backendReady = true;
+                    handler.post(() -> {
+                        if (isFinishing() || web == null) return;
+                        loadFailed = false;
+                        web.loadUrl(currentUrl);
+                        // 仍由不透明等待层盖住，直到 onPageFinished 确认页面真的加载成功才显示 WebView
+                    });
+                }
+            } else {
+                probeOk = 0;
+            }
+        } catch (Exception ignored) {
+            probeOk = 0;
+        }
+    }
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -83,7 +124,17 @@ public class WebUiActivity extends Activity {
             @Override
             public void onReceivedError(WebView v, android.webkit.WebResourceRequest req,
                                         android.webkit.WebResourceError err) {
-                if (req != null && req.isForMainFrame()) showOffline();
+                if (req != null && req.isForMainFrame()) {
+                    loadFailed = true;
+                    backendReady = false;
+                    probeOk = 0;
+                    showOffline();
+                    v.post(() -> {
+                        if (web == null) return;
+                        web.setVisibility(View.INVISIBLE);
+                        web.loadUrl("about:blank");
+                    });
+                }
             }
 
             @Override
@@ -94,8 +145,10 @@ public class WebUiActivity extends Activity {
 
             @Override
             public void onPageFinished(WebView v, String url) {
-                // 失败页也会回调 onPageFinished，紧跟在 onReceivedError 之后，不能把刚弹的启动中提示又藏掉
-                if (offlineShown && android.os.SystemClock.uptimeMillis() - lastErrorAt < 1500) return;
+                // about:blank 的完成回调不代表后端就绪；失败页也不能把等待层藏掉
+                if (url == null || !url.startsWith("http")) return;
+                if (loadFailed) return;
+                web.setVisibility(View.VISIBLE);
                 hideOffline();
                 // 首次进入是 /system 初始化向导（填设备名/管理员/密码），之后是 /login，
                 // 都用安装前设定的账户密码自动填好并往下走，省去手输
@@ -179,6 +232,13 @@ public class WebUiActivity extends Activity {
         if (u == null || u.isEmpty()) u = "http://127.0.0.1:5666";
         final String url = u;
         currentUrl = url;
+        // 冷启动立即在后台拉起容器，不等离线页的 8 秒重试周期；用户锁屏/切走也不影响
+        new Thread(() -> {
+            if (!LocalBuilder.isContainerRunning(WebUiActivity.this)) {
+                FnLog.i(WebUiActivity.this, "正在后台拉起 fnOS 容器…");
+                LocalBuilder.startContainerOnly(WebUiActivity.this);
+            }
+        }).start();
 
         final int chrome = chromeVersion(s.getUserAgentString());
         if (chrome > 0 && chrome < 80) {
@@ -188,7 +248,7 @@ public class WebUiActivity extends Activity {
                     .setMessage("当前 Android System WebView 为 Chromium " + chrome
                             + "，fnOS 1.2 的后台页面需要 Chromium 80 以上。\n\n"
                             + "可以到应用商店更新「Android System WebView」，或者改用系统浏览器打开：\n" + url)
-                    .setPositiveButton("试着加载", (d, w) -> web.loadUrl(url))
+                    .setPositiveButton("试着加载", (d, w) -> new Thread(WebUiActivity.this::probeBackend).start())
                     .setNeutralButton("用浏览器打开", (d, w) -> {
                         try {
                             startActivity(new android.content.Intent(
@@ -201,7 +261,12 @@ public class WebUiActivity extends Activity {
                     .setCancelable(false)
                     .show();
         } else {
-            web.loadUrl(url);
+            // 后端就绪前先停在空白页，由等待层显示进度；就绪后再 probeBackend 里加载真实地址，
+            // 这样 Chromium 永远不会渲染“网页无法打开”错误页
+            web.setVisibility(View.INVISIBLE);
+            web.loadUrl("about:blank");
+            showOffline();
+            new Thread(WebUiActivity.this::probeBackend).start();
         }
     }
 
@@ -328,80 +393,156 @@ public class WebUiActivity extends Activity {
         }
     }
 
-    /** 连不上 5666 时的覆盖层：说明还在启动、自动重试，并给手动入口，不把裸 ERR_CONNECTION_REFUSED 丢给用户 */
+    /** 后端未就绪时的启动页：干净的启动卡片，WebView 加载成功前完全隐藏，绝不露错误页 */
     private void buildOfflineView() {
-        android.widget.LinearLayout box = new android.widget.LinearLayout(this);
-        box.setOrientation(android.widget.LinearLayout.VERTICAL);
-        box.setGravity(android.view.Gravity.CENTER);
-        box.setBackgroundColor(Color.WHITE);
-        box.setPadding(dp(24), dp(24), dp(24), dp(24));
-        box.setClickable(true);
+        android.widget.FrameLayout frameRoot = new android.widget.FrameLayout(this);
+        frameRoot.setBackgroundColor(Color.parseColor("#F4F7FB"));
+        frameRoot.setClickable(true);
 
-        android.widget.TextView title = new android.widget.TextView(this);
-        title.setText("飞牛后台正在启动");
-        title.setTextSize(20);
-        title.setTextColor(Color.parseColor("#111827"));
-        title.setTypeface(null, android.graphics.Typeface.BOLD);
-        title.setGravity(android.view.Gravity.CENTER);
-        box.addView(title);
+        android.widget.LinearLayout card = new android.widget.LinearLayout(this);
+        card.setOrientation(android.widget.LinearLayout.VERTICAL);
+        card.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
+        android.graphics.drawable.GradientDrawable cardBg = new android.graphics.drawable.GradientDrawable();
+        cardBg.setColor(Color.WHITE);
+        cardBg.setCornerRadius(dp(20));
+        cardBg.setStroke(dp(1), Color.parseColor("#E6ECF3"));
+        card.setBackground(cardBg);
+        card.setElevation(dp(2));
+        int padX = dp(28);
+        card.setPadding(padX, dp(32), padX, dp(30));
+        android.widget.FrameLayout.LayoutParams cardLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.LinearLayout.LayoutParams.MATCH_PARENT,
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.CENTER);
+        int side = dp(28);
+        cardLp.setMargins(side, 0, side, 0);
+        frameRoot.addView(card, cardLp);
+
+        android.widget.ImageView badge = new android.widget.ImageView(this);
+        badge.setImageResource(R.mipmap.ic_launcher);
+        badge.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        android.widget.LinearLayout.LayoutParams badgeLp = new android.widget.LinearLayout.LayoutParams(dp(56), dp(56));
+        badgeLp.bottomMargin = dp(14);
+        card.addView(badge, badgeLp);
+
+        offlineTitle = new android.widget.TextView(this);
+        offlineTitle.setText("正在启动飞牛后台");
+        offlineTitle.setTextSize(19);
+        offlineTitle.setTextColor(Color.parseColor("#0F172A"));
+        offlineTitle.setTypeface(null, android.graphics.Typeface.BOLD);
+        offlineTitle.setGravity(android.view.Gravity.CENTER);
+        card.addView(offlineTitle);
 
         offlineDetail = new android.widget.TextView(this);
         offlineDetail.setTextSize(13);
-        offlineDetail.setTextColor(Color.parseColor("#6B7280"));
+        offlineDetail.setTextColor(Color.parseColor("#64748B"));
         offlineDetail.setGravity(android.view.Gravity.CENTER);
-        offlineDetail.setLineSpacing(0, 1.35f);
-        offlineDetail.setPadding(0, dp(12), 0, dp(18));
-        box.addView(offlineDetail);
+        offlineDetail.setLineSpacing(0, 1.4f);
+        offlineDetail.setPadding(0, dp(10), 0, dp(22));
+        card.addView(offlineDetail);
 
-        android.widget.Button retry = new android.widget.Button(this);
-        retry.setText("立即重试");
-        retry.setOnClickListener(v -> {
+        waitBar = new ProgressBar(this, null, android.R.attr.progressBarStyleHorizontal);
+        waitBar.setIndeterminate(true);
+        android.widget.LinearLayout.LayoutParams barLp = new android.widget.LinearLayout.LayoutParams(dp(220), dp(4));
+        barLp.bottomMargin = dp(14);
+        waitBar.setProgressTintList(android.content.res.ColorStateList.valueOf(Color.parseColor("#2563EB")));
+        card.addView(waitBar, barLp);
+
+        waitHint = new android.widget.TextView(this);
+        waitHint.setTextSize(12);
+        waitHint.setTextColor(Color.parseColor("#94A3B8"));
+        waitHint.setGravity(android.view.Gravity.CENTER);
+        card.addView(waitHint);
+
+        retryBtn = new android.widget.Button(this);
+        retryBtn.setText("重新启动");
+        retryBtn.setVisibility(View.GONE);
+        retryBtn.setOnClickListener(v -> {
             waitedSec = 0;
             restartTries = 0;
+            backendReady = false;
+            probeOk = 0;
+            loadFailed = false;
             handler.removeCallbacks(retryTask);
             handler.postDelayed(retryTask, 1500);
             updateOfflineText();
-            if (web != null) web.loadUrl(currentUrl);
+            new Thread(WebUiActivity.this::probeBackend).start();
         });
-        box.addView(retry);
+        android.widget.LinearLayout.LayoutParams retryLp = new android.widget.LinearLayout.LayoutParams(
+                dp(180), android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        retryLp.topMargin = dp(16);
+        retryBtn.setLayoutParams(retryLp);
+        card.addView(retryBtn);
 
-        android.widget.Button log = new android.widget.Button(this);
-        log.setText("查看运行日志");
+        android.widget.LinearLayout actions = new android.widget.LinearLayout(this);
+        actions.setOrientation(android.widget.LinearLayout.HORIZONTAL);
+        actions.setGravity(android.view.Gravity.CENTER);
+        android.widget.TextView log = linkButton("查看日志");
+        android.widget.TextView back = linkButton("返回设置");
         log.setOnClickListener(v -> startActivity(new android.content.Intent(this, LogActivity.class)));
-        box.addView(log);
-
-        android.widget.Button back = new android.widget.Button(this);
-        back.setText("返回 FnPocket 设置");
         back.setOnClickListener(v -> finish());
-        box.addView(back);
+        actions.addView(log);
+        View divider = new View(this);
+        divider.setBackgroundColor(Color.parseColor("#CBD5E1"));
+        actions.addView(divider, new android.widget.LinearLayout.LayoutParams(dp(1), dp(16)));
+        actions.addView(back);
+        android.widget.FrameLayout.LayoutParams footLp = new android.widget.FrameLayout.LayoutParams(
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        footLp.bottomMargin = dp(36);
+        frameRoot.addView(actions, footLp);
 
-        offline = box;
+        offline = frameRoot;
         offline.setVisibility(View.GONE);
         frame.addView(offline, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
     }
 
+    private android.graphics.drawable.Drawable badgeBg() {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(Color.parseColor("#2563EB"));
+        d.setCornerRadius(dp(14));
+        return d;
+    }
+
+    private android.widget.TextView linkButton(String text) {
+        android.widget.TextView t = new android.widget.TextView(this);
+        t.setText(text);
+        t.setTextSize(13);
+        t.setTextColor(Color.parseColor("#64748B"));
+        t.setGravity(android.view.Gravity.CENTER);
+        t.setPadding(dp(20), dp(10), dp(20), dp(10));
+        t.setClickable(true);
+        return t;
+    }
+
     private void updateOfflineText() {
         if (offlineDetail == null) return;
-        String err = LocalBuilder.lastContainerError(this);
-        String base = "第一次启动要初始化数据库和各项服务，通常需要 30~90 秒。\n"
-                + "已等待 " + waitedSec + " 秒，正在自动重试；容器若已退出会自动重新拉起。";
-        if (restartTries >= 5) {
-            base += "\n已连续重启 " + restartTries + " 次仍未成功，已停止自动重启，请查看运行日志并导出反馈。";
-        }
-        if (err != null && !err.isEmpty()) {
-            base += "\n\n最近一次容器报错：\n" + err;
+        boolean failed = restartTries >= 5;
+        if (failed) {
+            offlineTitle.setText("启动遇到问题");
+            offlineDetail.setText("已连续重启 " + restartTries + " 次仍未就绪，可查看日志或重新启动。");
+            waitBar.setVisibility(View.GONE);
+            waitHint.setVisibility(View.GONE);
+            retryBtn.setVisibility(View.VISIBLE);
+            String err = LocalBuilder.lastContainerError(this);
+            if (err != null && !err.isEmpty()) waitHint.setText(err);
         } else {
-            base += "\n如果一直停在这里，可点“查看运行日志”看卡在哪一步。";
+            offlineTitle.setText("正在启动飞牛后台");
+            offlineDetail.setText("初始化数据库与服务，首次约需 30–90 秒");
+            waitBar.setVisibility(View.VISIBLE);
+            waitHint.setVisibility(View.VISIBLE);
+            retryBtn.setVisibility(View.GONE);
+            waitHint.setText("已等待 " + waitedSec + " 秒 · 可锁屏或切到其他应用");
         }
-        offlineDetail.setText(base);
     }
 
     /** 离线提示页是白底：状态栏改为同色 + 深色图标，避免白色图标看不见、也避免硬分界 */
     private void setOfflineStatusBar(boolean on) {
         android.view.Window w = getWindow();
-        w.setStatusBarColor(on ? Color.WHITE : Color.TRANSPARENT);
+        w.setStatusBarColor(on ? Color.parseColor("#F8FAFC") : Color.TRANSPARENT);
         android.view.View decor = w.getDecorView();
         int flags = decor.getSystemUiVisibility();
         flags = on ? (flags | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
