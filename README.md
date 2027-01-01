@@ -28,9 +28,9 @@ FnPocket 把飞牛 fnOS 作为一台“装在 App 里的 NAS”跑在安卓手�
 
 | 截图 | 内容 |
 | --- | --- |
-| <img src="docs/screenshots/44-apk-main-full-page.png" width="240"> | **主界面整页（手机端）** — 从标题、飞牛账户（随机密码可一键复制）、存储空间滑块、运行权限到设备检查与「一键安装」按钮 |
+| <img src="docs/screenshots/45-apk-main-installing.png" width="240"> | **主界面（手机端）** — 正在解包系统文件（已写入 1.5 GiB）、飞牛账户（随机密码可一键复制）、存储空间滑块与运行权限 |
 | <img src="docs/screenshots/43-apk-device-check-requirements.png" width="220"> | **设备检查展开（手机端）** — 处理器、系统版本、内核、内存、存储逐项列出要求与当前值，不通过的项会写明差多少 |
-| <img src="docs/screenshots/21-fnos-desktop.png" width="420"> | **fnOS 桌面（容器内）** — 装好后进入的飞牛桌面 |
+| <img src="docs/screenshots/46-fnos-desktop-phone.png" width="300"> | **fnOS 桌面（真机竖屏）** — 装好后进入的飞牛桌面，状态栏与顶部资源条都在 |
 | <img src="docs/screenshots/26-fnos-storage.png" width="420"> | **存储空间（容器内）** — 卷容量就是安装前滑块选的 8 GB |
 | <img src="docs/screenshots/27-fnos-files.png" width="420"> | **文件管理（容器内）** — 含挂进「手机存储」的相册与下载目录 |
 | <img src="docs/screenshots/28-fnos-phone-files.png" width="420"> | **手机存储（容器内）** — 文件管理里直接看到手机的相册与下载目录 |

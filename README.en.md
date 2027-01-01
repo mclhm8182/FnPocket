@@ -28,9 +28,9 @@ FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hun
 
 | Screenshot | What it shows |
 | --- | --- |
-| <img src="docs/screenshots/44-apk-main-full-page.png" width="240"> | **Main screen, full page (app)** — from the title and fnOS account (random password, copyable) through the storage slider and permissions down to the device check and the Install button |
+| <img src="docs/screenshots/45-apk-main-installing.png" width="240"> | **Main screen (app)** — unpacking the system files (1.5 GiB written), fnOS account (random password, copyable), storage slider and permissions |
 | <img src="docs/screenshots/43-apk-device-check-requirements.png" width="220"> | **Device check expanded (app)** — processor, system version, kernel, memory and storage, each with its requirement and current value |
-| <img src="docs/screenshots/21-fnos-desktop.png" width="420"> | **fnOS desktop (in the container)** — the desktop you land on after install |
+| <img src="docs/screenshots/46-fnos-desktop-phone.png" width="300"> | **fnOS desktop (on the phone)** — the desktop you land on after install, with the status bar and resource bar |
 | <img src="docs/screenshots/26-fnos-storage.png" width="420"> | **Storage (in the container)** — the volume size is the 8 GB picked on the slider |
 | <img src="docs/screenshots/27-fnos-files.png" width="420"> | **File manager (in the container)** — with the phone's photos and downloads mounted under Phone storage |
 | <img src="docs/screenshots/28-fnos-phone-files.png" width="420"> | **Phone storage (in the container)** — the phone's photos and downloads folder right inside the file manager |
