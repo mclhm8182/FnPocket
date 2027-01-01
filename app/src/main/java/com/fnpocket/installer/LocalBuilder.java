@@ -305,8 +305,7 @@ final class LocalBuilder {
         // /vol1 合成卷的健康状态，避免 trim_app_center 判定 20001（存储空间不可用）。
         File trimLib = new File(rootfs, "usr/trim/lib");
         if (trimLib.isDirectory()) {
-            // sysinfo_service / trim_app_center 实际加载 libtrimrpc.so.0.1.3，
-            // 补丁只针对 0.1.3 的 HandleResponse 偏移；另外两个 SONAME 保持原样。
+            // 还原 libtrimrpc 三个 SONAME 为官方原版（此前补丁会导致 sysinfo_service free(): invalid size）
             copyAsset(ctx, "fnpocket/libtrimrpc-patched.so", new File(trimLib, "libtrimrpc.so.0.1.3"));
             copyAsset(ctx, "fnpocket/libtrimrpc-orig-012.so", new File(trimLib, "libtrimrpc.so.0.1.2"));
             copyAsset(ctx, "fnpocket/libtrimrpc-orig-014.so", new File(trimLib, "libtrimrpc.so.0.1.4"));
