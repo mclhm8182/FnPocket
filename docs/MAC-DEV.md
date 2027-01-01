@@ -34,7 +34,7 @@ cd FnPocket
 export FNPOCKET_STORE_PASSWORD='<从密码管理器取>'
 export FNPOCKET_KEY_PASSWORD='<从密码管理器取>'
 ./gradlew testReleaseUnitTest assembleRelease
-adb install -r app/build/outputs/apk/release/app-release.apk
+adb install -r app/build/outputs/apk/release/FnPocket-v*.apk
 ```
 
 也可以直接用 Android Studio 打开（Gradle JDK 选 17）；或下载 Actions 里对应运行的 artifact 再 `adb install -r`。
