@@ -41,6 +41,7 @@ public class WebUiActivity extends Activity {
     private int waitedSec = 0;
     private int restartTries = 0;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
+    private Runnable layoutFab;
     private final Runnable retryTask = new Runnable() {
         @Override
         public void run() {
@@ -210,17 +211,23 @@ public class WebUiActivity extends Activity {
         fab.setOnClickListener(v -> showShellMenu());
         final int fabW = dp(48), fabH = dp(32);
         android.widget.FrameLayout.LayoutParams flp = new android.widget.FrameLayout.LayoutParams(fabW, fabH);
-        android.content.SharedPreferences sp = getSharedPreferences("fnpocket_ui", MODE_PRIVATE);
-        final int spacing = dp(10);
-        int initX = sp.getInt("fab_x", -1), initY = sp.getInt("fab_y", -1);
-        if (initX < 0 || initY < 0) {
-            initX = Integer.MAX_VALUE / 2; // 标记首次：贴右下角
-            initY = Integer.MAX_VALUE / 2;
-        }
-        flp.leftMargin = initX;
-        flp.topMargin = initY;
-        frame.addView(fab, flp);
         final android.widget.FrameLayout.LayoutParams fabLp = flp;
+        final android.content.SharedPreferences sp = getSharedPreferences("fnpocket_ui", MODE_PRIVATE);
+        final int spacing = dp(10);
+        layoutFab = () -> {
+            if (frame.getWidth() <= 0 || frame.getHeight() <= 0) return;
+            boolean right = sp.getBoolean("fab_right", true);
+            float yr = sp.getFloat("fab_y_ratio", 0.72f);
+            int minY = dp(48);
+            int maxY = Math.max(minY, frame.getHeight() - fabH - dp(56));
+            int y = Math.max(minY, Math.min(maxY,
+                    Math.round(minY + yr * (maxY - minY))));
+            int maxX = Math.max(spacing, frame.getWidth() - fabW - spacing);
+            int x = right ? maxX : spacing;
+            fabLp.leftMargin = x;
+            fabLp.topMargin = y;
+            fab.setLayoutParams(fabLp);
+        };
         final float[] down = new float[2];
         final int[] start = new int[2];
         final boolean[] moved = new boolean[1];
@@ -234,43 +241,29 @@ public class WebUiActivity extends Activity {
                 int dx = Math.round(ev.getRawX() - down[0]);
                 int dy = Math.round(ev.getRawY() - down[1]);
                 if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved[0] = true;
-                int maxX = frame.getWidth() - fabW - spacing;
-                int maxY = frame.getHeight() - fabH - dp(48);
+                int maxX = Math.max(spacing, frame.getWidth() - fabW - spacing);
+                int maxY = Math.max(dp(48), frame.getHeight() - fabH - dp(56));
                 fabLp.leftMargin = Math.max(spacing, Math.min(maxX, start[0] + dx));
                 fabLp.topMargin = Math.max(dp(48), Math.min(maxY, start[1] + dy));
                 v.setLayoutParams(fabLp);
             } else if (action == android.view.MotionEvent.ACTION_UP) {
                 if (moved[0]) {
-                    sp.edit().putInt("fab_x", fabLp.leftMargin).putInt("fab_y", fabLp.topMargin).apply();
+                    // 松手自动贴左/右边，纵向比例按当前画布归一化保存，横竖屏切换都可见
+                    boolean right = (fabLp.leftMargin + fabW / 2f) >= frame.getWidth() / 2f;
+                    int minY = dp(48);
+                    int maxY = Math.max(minY, frame.getHeight() - fabH - dp(56));
+                    float yr = maxY > minY ? (fabLp.topMargin - minY) / (float) (maxY - minY) : 0f;
+                    sp.edit().putBoolean("fab_right", right).putFloat("fab_y_ratio", yr).apply();
+                    layoutFab.run();
                 } else {
-                    // 首次位置仅在第一次布局后贴右下角
-                    if (start[0] == Integer.MAX_VALUE / 2) {
-                        fabLp.leftMargin = frame.getWidth() - fab.getWidth() - spacing;
-                        fabLp.topMargin = frame.getHeight() - fab.getHeight() - dp(56);
-                        v.setLayoutParams(fabLp);
-                        sp.edit().putInt("fab_x", fabLp.leftMargin).putInt("fab_y", fabLp.topMargin).apply();
-                    }
                     showShellMenu();
                 }
             }
             return true;
         });
-        fab.post(() -> {
-            // 横竖屏切换后画布宽高变化：把记忆位置钳制回可见区域，避免横屏坐标在竖屏下跑出屏幕
-            int maxX = Math.max(spacing, frame.getWidth() - fabW - spacing);
-            int maxY = Math.max(dp(48), frame.getHeight() - fabH - dp(56));
-            int x = fabLp.leftMargin == Integer.MAX_VALUE / 2
-                    ? maxX : Math.max(spacing, Math.min(maxX, fabLp.leftMargin));
-            int y = fabLp.topMargin == Integer.MAX_VALUE / 2
-                    ? maxY : Math.max(dp(48), Math.min(maxY, fabLp.topMargin));
-            if (x != fabLp.leftMargin || y != fabLp.topMargin) {
-                fabLp.leftMargin = x;
-                fabLp.topMargin = y;
-                fab.setLayoutParams(fabLp);
-                sp.edit().putInt("fab_x", x).putInt("fab_y", y).apply();
-            }
-        });
+        fab.post(layoutFab);
         buildOfflineView();
+        frame.addView(fab, flp); // 置于等待层之上，启动等待期间也能点设置
         setContentView(frame);
         // 边缘到边缘：状态栏透明，WebView 直接铺到屏幕顶端，
         // fnOS 壁纸从 y=0 连续延伸，不再出现纯色状态栏与页面之间的硬分界线。
@@ -755,6 +748,14 @@ public class WebUiActivity extends Activity {
     public void onBackPressed() {
         if (web != null && web.canGoBack()) web.goBack();
         else super.onBackPressed();
+    }
+
+    @Override
+    public void onConfigurationChanged(android.content.res.Configuration newConfig) {
+        super.onConfigurationChanged(newConfig);
+        applyTheme();
+        if (frame != null && layoutFab != null) frame.post(layoutFab);
+        if (web != null) applySafeArea(web);
     }
 
     @Override
