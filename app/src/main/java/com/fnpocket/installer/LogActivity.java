@@ -71,7 +71,9 @@ public class LogActivity extends Activity {
         body.setPadding(dp(12), dp(12), dp(12), dp(12));
         body.setLineSpacing(0, 1.15f);
         scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(MP, 0, 1));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(MP, 0, 1);
+        slp.topMargin = dp(12);
+        root.addView(scroll, slp);
 
         setContentView(root);
         // 状态栏跟随应用主色，避免系统默认的灰色底

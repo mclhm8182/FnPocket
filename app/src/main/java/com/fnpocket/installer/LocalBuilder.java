@@ -244,11 +244,27 @@ final class LocalBuilder {
                             + "\"uuid\":\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\","
                             + "\"quotaGb\":" + Prefs.storeGb(ctx) + "}]");
         } else {
+            // 始终归一化卷 UUID 为 PostgreSQL 登记的标准 UUID，避免历史实验的 trim_ 前缀
+            // 让 fnos_bridge 的 VolumeView.from_dict 校验失败、整张合成卷表被丢弃。
             String vtxt = readAll(volumes);
-            if (vtxt.contains("trim_5820d4ef4ba069788796a5b4c3d2e1f0")) {
-                writeText(volumes, vtxt.replace("trim_5820d4ef4ba069788796a5b4c3d2e1f0",
-                        "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"));
+            int qg = Prefs.storeGb(ctx);
+            int qi = vtxt.indexOf("\"quotaGb\"");
+            if (qi >= 0) {
+                int c = vtxt.indexOf(':', qi + 9);
+                if (c >= 0) {
+                    int e = c + 1;
+                    while (e < vtxt.length() && Character.isWhitespace(vtxt.charAt(e))) e++;
+                    int st = e;
+                    while (e < vtxt.length() && Character.isDigit(vtxt.charAt(e))) e++;
+                    if (e > st) {
+                        try { qg = Integer.parseInt(vtxt.substring(st, e)); } catch (Exception ignored) {}
+                    }
+                }
             }
+            writeText(volumes,
+                    "[{\"name\":\"存储空间1\",\"mount\":\"/vol1\","
+                            + "\"uuid\":\"0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0\","
+                            + "\"quotaGb\":" + qg + "}]");
         }
 
         // 安装阶段就预置默认存储空间 1 的卷目录（rootfs 私有目录，占用手机内部存储空间），
@@ -326,7 +342,6 @@ final class LocalBuilder {
             restoreOfficial(ctx, rootfs, pkg, "usr/trim/bin/sysinfo_service", 1119016L,
                     "a38118cd6bcae74552a7c5e0376ba36ece6bfe83b30dbdcd9c68033fad64b66c");
         }
-        // patchAppCenterVolumes(ctx, rootfs); // 诊断期暂关
 
         // 元数据桥（Python 包，放 usr/local/lib/fnpocket/fnos_bridge）
         File bridge = new File(rootfs, "usr/local/lib/fnpocket/fnos_bridge");

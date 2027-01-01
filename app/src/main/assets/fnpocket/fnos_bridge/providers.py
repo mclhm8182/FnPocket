@@ -192,6 +192,15 @@ class VolumeView:
         uuid_value = value.get("uuid") or str(
             uuidlib.uuid5(uuidlib.NAMESPACE_URL, f"fnos-container:volume:{mount}")
         )
+        # 兼容早期实验写入的 trim_<32hex> md UUID：统一映射为 fnOS PostgreSQL 登记的卷 UUID
+        raw_uuid = str(uuid_value)
+        if raw_uuid.startswith("trim_") and len(raw_uuid) == 37:
+            hexpart = raw_uuid[5:]
+            try:
+                int(hexpart, 16)
+                uuid_value = "0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0"
+            except ValueError:
+                pass
         try:
             uuid_value = str(uuidlib.UUID(str(uuid_value)))
         except (ValueError, AttributeError) as exc:
@@ -568,17 +577,17 @@ class StorageProvider(Provider):
             "diskType": _entry_disk_type(view, stats),
             "tagStatus": "mounted" if ready else "notReady",
             "state": "mounted" if ready else "notReady",
-            "readOnly": 1 if read_only else 0,
+            "readOnly": bool(read_only),
             "fssize": total,
             "frsize": free,
             "total": total,
             "free": free,
             "used": used,
-            "removed": 0 if ready else 1,
+            "removed": not ready,
             "inSyncDisks": [],
             "spareDisks": [],
             "disks": [],
-            "notTrimACLv2": 0,
+            "notTrimACLv2": False,
         }
 
     def _state_entry(self, view: VolumeView, stats: Dict[str, object]) -> Dict:
@@ -620,7 +629,7 @@ class StorageProvider(Provider):
             "fssize": volume["fssize"],
             "frsize": volume["frsize"],
             "readOnly": volume["readOnly"],
-            "trashbin": 0,
+            "trashbin": False,
             "quota": 0,
         }
         if not stats.get("ready"):

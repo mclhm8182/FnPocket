@@ -172,6 +172,16 @@ public class MainActivity extends Activity {
         plp.topMargin = dp(8);
         statusCard.addView(progress, plp);
         root.addView(statusCard, cardLp());
+        // 已安装的「打开飞牛后台」主按钮放在状态卡正下方，不用滑到底部再找
+        btnOpen = primaryButton("打开飞牛后台");
+        btnOpen.setBackground(rounded(BTN_GREEN, dp(14)));
+        btnOpen.setVisibility(View.GONE);
+        LinearLayout.LayoutParams olp = lp(MP, WC);
+        olp.bottomMargin = dp(10);
+        root.addView(btnOpen, olp);
+        statusCard.setOnClickListener(v -> {
+            if (done) openWebUi(false);
+        });
 
         // ① 账户
         LinearLayout accCard = card(null);
@@ -392,13 +402,6 @@ public class MainActivity extends Activity {
         btnMain.setEnabled(false);
         btnMain.setAlpha(0.5f);
         root.addView(btnMain, lp(MP, WC));
-
-        btnOpen = primaryButton("打开飞牛后台");
-        btnOpen.setBackground(rounded(BTN_GREEN, dp(14)));
-        btnOpen.setVisibility(View.GONE);
-        LinearLayout.LayoutParams olp = lp(MP, WC);
-        olp.topMargin = dp(10);
-        root.addView(btnOpen, olp);
 
         lanView = new TextView(this);
         lanView.setTextSize(12);

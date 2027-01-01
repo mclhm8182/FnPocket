@@ -209,11 +209,59 @@ public class WebUiActivity extends Activity {
         fab.setOnClickListener(v -> showShellMenu());
         android.widget.FrameLayout.LayoutParams flp = new android.widget.FrameLayout.LayoutParams(
                 android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT,
-                android.view.Gravity.END | android.view.Gravity.BOTTOM);
-        flp.rightMargin = dp(10);
-        flp.bottomMargin = dp(56);
+                android.widget.LinearLayout.LayoutParams.WRAP_CONTENT);
+        android.content.SharedPreferences sp = getSharedPreferences("fnpocket_ui", MODE_PRIVATE);
+        final int spacing = dp(10);
+        int initX = sp.getInt("fab_x", -1), initY = sp.getInt("fab_y", -1);
+        if (initX < 0 || initY < 0) {
+            initX = Integer.MAX_VALUE / 2; // 标记首次：贴右下角
+            initY = Integer.MAX_VALUE / 2;
+        }
+        flp.leftMargin = initX;
+        flp.topMargin = initY;
         frame.addView(fab, flp);
+        final android.widget.FrameLayout.LayoutParams fabLp = flp;
+        final float[] down = new float[2];
+        final int[] start = new int[2];
+        final boolean[] moved = new boolean[1];
+        fab.setOnTouchListener((v, ev) -> {
+            int action = ev.getActionMasked();
+            if (action == android.view.MotionEvent.ACTION_DOWN) {
+                down[0] = ev.getRawX(); down[1] = ev.getRawY();
+                start[0] = fabLp.leftMargin; start[1] = fabLp.topMargin;
+                moved[0] = false;
+            } else if (action == android.view.MotionEvent.ACTION_MOVE) {
+                int dx = Math.round(ev.getRawX() - down[0]);
+                int dy = Math.round(ev.getRawY() - down[1]);
+                if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved[0] = true;
+                int maxX = frame.getWidth() - fab.getWidth() - spacing;
+                int maxY = frame.getHeight() - fab.getHeight() - dp(48);
+                fabLp.leftMargin = Math.max(spacing, Math.min(maxX, start[0] + dx));
+                fabLp.topMargin = Math.max(dp(48), Math.min(maxY, start[1] + dy));
+                v.setLayoutParams(fabLp);
+            } else if (action == android.view.MotionEvent.ACTION_UP) {
+                if (moved[0]) {
+                    sp.edit().putInt("fab_x", fabLp.leftMargin).putInt("fab_y", fabLp.topMargin).apply();
+                } else {
+                    // 首次位置仅在第一次布局后贴右下角
+                    if (start[0] == Integer.MAX_VALUE / 2) {
+                        fabLp.leftMargin = frame.getWidth() - fab.getWidth() - spacing;
+                        fabLp.topMargin = frame.getHeight() - fab.getHeight() - dp(56);
+                        v.setLayoutParams(fabLp);
+                        sp.edit().putInt("fab_x", fabLp.leftMargin).putInt("fab_y", fabLp.topMargin).apply();
+                    }
+                    showShellMenu();
+                }
+            }
+            return true;
+        });
+        fab.post(() -> {
+            if (fabLp.leftMargin == Integer.MAX_VALUE / 2) {
+                fabLp.leftMargin = Math.max(spacing, frame.getWidth() - fab.getWidth() - spacing);
+                fabLp.topMargin = Math.max(dp(48), frame.getHeight() - fab.getHeight() - dp(56));
+                fab.setLayoutParams(fabLp);
+            }
+        });
         buildOfflineView();
         setContentView(frame);
         // 边缘到边缘：状态栏透明，WebView 直接铺到屏幕顶端，
@@ -318,15 +366,29 @@ public class WebUiActivity extends Activity {
                 + "pointer-events:none!important;z-index:2147483000!important;}';"
                 + "var sc=document.getElementById('fnpocket-sb-scrim');"
                 + "if(!sc){sc=document.createElement('div');sc.id='fnpocket-sb-scrim';document.body.appendChild(sc);}"
-                + "function fitDoc(doc){if(!doc||!doc.head)return;"
+                + "function enableTouchDrag(doc){if(!doc||doc.__fnpocketDrag)return;doc.__fnpocketDrag=true;"
+                + "doc.addEventListener('touchstart',function(e){var h=e.target&&e.target.closest&&e.target.closest('.trim-ui__app-layout--header');"
+                + "if(!h||e.touches.length!==1)return;var t=e.touches[0];doc.__fnDragEl=h;"
+                + "h.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,clientX:t.clientX,clientY:t.clientY,button:0,buttons:1}));},{passive:false});"
+                + "doc.addEventListener('touchmove',function(e){var h=doc.__fnDragEl;if(!h||e.touches.length!==1)return;"
+                + "var t=e.touches[0];e.preventDefault();"
+                + "h.dispatchEvent(new MouseEvent('mousemove',{bubbles:true,cancelable:true,clientX:t.clientX,clientY:t.clientY,button:0,buttons:1}));},{passive:false});"
+                + "doc.addEventListener('touchend',function(e){var h=doc.__fnDragEl;if(!h)return;doc.__fnDragEl=null;"
+                + "var t=e.changedTouches[0]||{clientX:0,clientY:0};"
+                + "h.dispatchEvent(new MouseEvent('mouseup',{bubbles:true,cancelable:true,clientX:t.clientX,clientY:t.clientY,button:0,buttons:0}));},{passive:false});}"
+                + "function fitDoc(doc){if(!doc||!doc.head)return;enableTouchDrag(doc);"
                 + "var rs=doc.getElementById('fnpocket-responsive');"
                 + "if(!rs){rs=doc.createElement('style');rs.id='fnpocket-responsive';doc.head.appendChild(rs);}"
                 + "rs.textContent='"
                 // fnOS 的应用窗口默认写死 1100x640 并定位在 (150,100)，竖屏手机上大部分内容在屏幕外；
                 // 强制缩放到左侧桌面导航右侧的可见区域
-                + ".trim-ui__app-layout--window{left:70px!important;top:78px!important;"
-                + "width:calc(100vw - 74px)!important;height:calc(100vh - 82px)!important;"
-                + "max-width:none!important;max-height:none!important;border-radius:8px!important;}"
+                // 不用 !important 锁死 left/top，否则 fnOS 窗口标题栏拖动会被 CSS 覆盖，
+                // 导致最小化/关闭按钮留在屏幕外无法点击
+                // 通过 fnOS 自己的 CSS 变量给默认窗口赋视口尺寸，不用 width/height !important，
+                // 这样点“最大化”时 fnOS 自己的全屏尺寸仍能生效
+                + ".trim-ui__app-layout--window{--app-window-default-width:calc(100vw - 74px);"
+                + "--app-window-default-height:calc(100vh - 82px);max-width:none!important;"
+                + "max-height:none!important;border-radius:8px!important;}"
                 + ".base-TabPanel-root{min-width:0!important;}"
                 // 通用：系统设置/应用中心/下载等窗口的 220px 竖排菜单收窄，避免把内容挤成竖排字
                 + ".trim-ui__app-layout--body-active .base-TabsList-vertical{width:112px!important;padding:0 4px!important;}"
