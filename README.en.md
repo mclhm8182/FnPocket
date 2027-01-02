@@ -33,23 +33,24 @@ FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hun
 | <img src="docs/screenshots/27-fnos-files.png" width="420"> | **File manager (in the container)** — with the phone's photos and downloads mounted under Phone storage |
 | <img src="docs/screenshots/28-fnos-phone-files.png" width="420"> | **Phone storage (in the container)** — the phone's photos and downloads folder right inside the file manager |
 
-Screenshots come from the dev setup (official rootfs under qemu) and the real phone's app UI, to show the shape of things; what actually works on hardware today is the status table above. More in [docs/screenshots](docs/screenshots).
+Screenshots come from the dev setup (official rootfs under qemu) and the real phone's app UI, to show the shape of things; what actually works on hardware today is the status table below. More in [docs/screenshots](docs/screenshots).
 
 ## What it can do
 
 - **An ordinary app — no flashing, no root.** Everything runs inside the app sandbox; your Android system and data stay untouched. Uninstalling removes the NAS with it.
 - **A few hundred KB download.** The OS is not in the package: on first run it fetches `TRIMFS.TGZ` from fn's official server by fixed byte range (1.95 GiB, resumable, MD5 checked), so the full ISO is not needed. A local image can be imported instead.
 - **A working NAS when it's done.** The built-in WebView opens the fnOS desktop with the account filled in; other devices on the same LAN can sign in at `http://<phone-ip>:5666`.
+- **App Center installs work.** Tapping Install downloads and decrypts the official FPK, unpacks it, registers the app account and desktop entry, and the app shows up under "Installed" and on the desktop; local `.fpk` upload works too, as does uninstall → reinstall.
 - **Storage set by a slider.** 4 GB up to 4/8/16/32 GB tiers (larger phones get more tiers), resizable at any time. Grant "All files access" and the phone's photos and downloads appear under File Manager → Phone storage.
-- **A settings panel outside the OS.** Coming back to the app gives you device checks, permissions, storage size, the LAN address, and one-tap log export.
+- **A settings panel outside the OS.** Coming back to the app gives you device checks, permissions, storage size, the LAN address, one-tap log export, and a version number with a check-for-updates entry and repo link at the bottom (checking for updates needs GitHub access). The UI follows the system light/dark theme, and the floating Settings button can be dragged and snaps to edges.
 
 ## Not supported yet
 
 - **Docker, hardware transcoding, real disk management.** PRoot is a user-space runtime with no kernel mounts or hardware passthrough; storage is a directory volume whose size is a quota, so "create storage pool" (LVM/mkfs) does not work — a default volume is pre-created.
-- **App-center cloud install.** The page opens and lists apps fine, but installing from the cloud fails with `code 20001` (storage unavailable); local `.fpk` install is untested.
+- **Opening an app into its main UI.** Apps install fine, but tapping "Open" to enter the app's own UI does not work yet (blocked by fnOS native OAuth/TRPC), and the mobile client's detail page has no Open button; the download dialog may stay at 0% even though the install succeeded — just close it.
 - **Wi-Fi type is wrong.** The phone's real wireless NIC shows up as a wired port; since 0.7.58 CPU, memory, device name and device ID all display correctly.
 - **Downloading files to other devices fails.** The file manager browses and shows phone storage, but downloading a file to a computer or another phone fails; not fixed.
-- **Daily driver.** Tested on one Redmi Note 5 Pro only, and 4 GB phones are a tight fit; do not store important data in it.
+- **Daily driver.** Tested on one Redmi Note 5 Pro only, and 4 GB phones are a tight fit; cold start takes ~80 s and desktop icons ~20 s more (eMMC + PRoot overhead on the test device; newer UFS phones are noticeably faster). Do not store important data in it.
 
 ## How it works
 
@@ -62,18 +63,20 @@ Phones and fn's NAS are both arm64, so instructions run natively — no QEMU, no
 
 ## Status by feature
 
-The table below follows 0.7.58 on a Redmi Note 5 Pro (Android 17, arm64), clicked through item by item; **no other phone has been tested yet**. On that build, download, verification, unpacking, boot and sign-in to the fnOS desktop work, along with storage and browsing phone storage in the file manager; force-stop and relaunch, a full reboot, and a clean uninstall/reinstall (equivalent to a fresh download, verify, unpack and start) also passed. Earlier features were verified by booting the official rootfs under qemu-aarch64 on an x86_64 host.
+The table below follows the latest build on a Redmi Note 5 Pro (Android 17, arm64), clicked through item by item; **no other phone has been tested yet**. Download, verification, unpacking, boot and sign-in to the fnOS desktop work, along with App Center installs, storage and browsing phone storage in the file manager; force-stop and relaunch, a full reboot, and a clean uninstall/reinstall (equivalent to a fresh download, verify, unpack and start) also passed, and foreground keep-alive state persists. Earlier features were verified by booting the official rootfs under qemu-aarch64 on an x86_64 host.
 
 | Feature | Status | Notes |
 | --- | --- | --- |
 | **System install (download / verify / unpack / start)** | Works | On hardware: 1.95 GiB range download, MD5 check, bundled tar extractor, container start |
 | **Signing in to the desktop** | Works | Since v0.7.23: admin primary group 1001, `$1$` password hash, a local TFA UDS service to get around only-allow-root under PRoot |
-| **Desktop and settings** | Works | fnOS desktop, control panel, personal settings; some panels are blank, see below |
-| **Storage** | Works | Directory volume, capacity from the slider's quota, resizable |
+| **Desktop and settings** | Works | fnOS desktop, control panel, personal settings; follows light/dark theme, draggable floating Settings button; some panels are blank, see below |
+| **Storage** | Works | Directory volume, capacity from the slider's quota, resizable; 4 GB / 8 GB are synthesized display values, not real Btrfs volumes |
 | **File manager (browsing)** | Works | Includes phone storage (requires "All files access"); photos and downloads visible |
 | **LAN access** | Works | `http://<phone-ip>:5666`, same backend as the in-app WebView |
 | **Hardware info** | Mostly works | Since 0.7.58 CPU and memory are real values, device name and ID display fine; Wi-Fi still shows as a wired port |
-| **App center** | Partly works | Page and list load fine; cloud install fails with `code 20001` (storage unavailable); local `.fpk` untested |
+| **App center (installing)** | Works | Official FPK download, decrypt, unpack, account and desktop entry registration, full uninstall → reinstall loop, local `.fpk` upload; progress dialog may stay at 0% even though install succeeded |
+| **Opening an app into its main UI** | Not working (to fix) | Blocked by fnOS native OAuth / TRPC; no Open button in the mobile client detail page |
+| **Check-for-updates entry** | Works | Manual check in the app footer, requires GitHub access |
 | **Downloading files to other devices** | Not working (to fix) | Download fails in the browser |
 | **Docker, hardware transcoding, LVM disk management** | Not supported | PRoot has no kernel mounts or hardware passthrough |
 
