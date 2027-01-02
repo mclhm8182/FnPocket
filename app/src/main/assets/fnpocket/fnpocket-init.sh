@@ -349,4 +349,21 @@ sleep 2
 sup nginx /usr/trim/nginx/sbin/nginx -c /usr/trim/nginx/conf/nginx.conf -g "daemon off;"
 sup startup /bin/bash -c "/usr/trim/bin/system_startup.sh; sleep 999999"
 log "boot done"
+# 侧载应用服务守护：扫描 /vol1/@appshare/*/fnpocket-run.sh 并按需拉起。
+# run.sh 以 exec 前台运行主程序，因此用 pid 文件判断是否存活，避免每轮重复拉起。
+( while true; do
+    for r in /vol1/@appshare/*/fnpocket-run.sh; do
+      [ -x "$r" ] || continue
+      name=$(basename "$(dirname "$r")")
+      pidf="/run/fnpocket/app-$name.pid"
+      if [ -r "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
+        continue
+      fi
+      nohup "$r" >> "$L/app-$name.log" 2>&1 &
+      echo $! > "$pidf"
+      log "sideload app $name started pid=$(cat "$pidf")"
+    done
+    sleep 5
+  done ) &
+
 while true; do sleep 60; done

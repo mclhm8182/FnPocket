@@ -12,6 +12,10 @@ The proxy is deliberately narrow:
 from __future__ import annotations
 
 import asyncio
+import gzip
+import io
+import json
+import re
 import sys
 import time
 import urllib.parse
@@ -33,6 +37,56 @@ from .protocol import (
     stream_until_eof,
 )
 from .providers import BridgeState, ProviderRegistry
+from . import appcenter_sideload as sideload
+
+def _unchunk(raw: bytes, transfer: str) -> bytes:
+    """read_http_body keeps chunk framing; decode it before rewriting JSON."""
+    if "chunked" not in transfer:
+        return raw
+    out = bytearray()
+    i = 0
+    while True:
+        j = raw.find(b"\r\n", i)
+        if j < 0:
+            break
+        try:
+            size = int(raw[i:j].split(b";", 1)[0].strip(), 16)
+        except ValueError:
+            break
+        i = j + 2
+        if size == 0:
+            break
+        out += raw[i:i + size]
+        i += size + 2
+    return bytes(out)
+
+
+class _Buf(io.BytesIO):
+    """In-memory sink for HTTP bodies that the bridge needs to rewrite."""
+    async def drain(self):
+        return None
+
+
+class _TeeWriter:
+    """Forward bytes to the client while recording a short prefix for diagnostics."""
+
+    def __init__(self, target, log_fn, path):
+        self.target = target
+        self.log_fn = log_fn
+        self.path = path
+        self.buf = bytearray()
+
+    def write(self, data):
+        if len(self.buf) < 800:
+            self.buf += data[:800 - len(self.buf)]
+        return self.target.write(data)
+
+    async def drain(self):
+        return await self.target.drain()
+
+    def flush(self):
+        self.log_fn(f"HTTP BODY {self.path[:120]}: {bytes(self.buf)[:700]!r}")
+
 
 MAX_PENDING = 4096
 HANDSHAKE_TIMEOUT = 15.0
@@ -411,7 +465,141 @@ class BridgeProxy:
     def _upstream_origin(self) -> str:
         return f"http://{self._upstream_host_header()}"
 
+    @staticmethod
+    def _parse_multipart(raw: bytes):
+        ct = ''
+        tid = None
+        fpk = None
+        m = re.search(rb'boundary=([^;]+)', raw[:4096])
+        if not m:
+            return tid, fpk
+        boundary = m.group(1).strip().strip(b'"')
+        for part in raw.split(b'--' + boundary):
+            if b'name="taskID"' in part[:400]:
+                i = part.find(b'\r\n\r\n')
+                if i >= 0:
+                    tid = part[i + 4:].strip().decode('utf8', 'ignore') or None
+            elif b'name="file"' in part[:400]:
+                i = part.find(b'\r\n\r\n')
+                if i >= 0:
+                    data = part[i + 4:]
+                    if data.endswith(b'\r\n'):
+                        data = data[:-2]
+                    fpk = data
+        return tid, fpk
+
+    async def _send_json(self, writer, status: int, body: bytes) -> None:
+        reason = 'OK' if status == 200 else 'Error'
+        writer.write(
+            f'HTTP/1.1 {status} {reason}\r\n'
+            f'Content-Type: application/json; charset=utf-8\r\n'
+            f'Content-Length: {len(body)}\r\n'
+            'Access-Control-Allow-Origin: *\r\n'
+            'Connection: close\r\n\r\n'.encode() + body
+        )
+        await writer.drain()
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+    async def _send_bytes(self, writer, status: int, body: bytes, mime: str) -> None:
+        writer.write(
+            f'HTTP/1.1 {status} OK\r\n'
+            f'Content-Type: {mime}\r\n'
+            f'Content-Length: {len(body)}\r\n'
+            'Cache-Control: no-cache\r\n'
+            'Connection: close\r\n\r\n'.encode() + body)
+        await writer.drain()
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+
+    async def _try_sideload(self, reader, writer, head: HttpHead) -> bool:
+        """Handle app-center download/upload/status locally on PRoot directory volumes."""
+        path, _, query = head.path.partition('?')
+        local_path = (path.startswith('/app/')
+                      or path.startswith('/app-center-static/icon/')
+                      or re.match(r'^/[A-Za-z0-9._-]+/(?:static/.*)?$', path) is not None)
+        if head.method in ('GET', 'HEAD') and local_path:
+            body, mime = sideload.serve_static(path)
+            if body is not None:
+                await self._send_bytes(writer, 200, body, mime)
+                return True
+        # Generic reverse proxy for a sideloaded app's own HTTP API.  The
+        # official fnOS gateway does this via nginx; we do it on the bridge
+        # because the app never registers itself with trim_open_gateway here.
+        am = re.match(r'^/([A-Za-z0-9._-]+)/(.+)$', path)
+        if am and not am.group(2).startswith('static/'):
+            sock = sideload.uds_for(am.group(1))
+            if sock:
+                bio = _Buf()
+                await read_http_body(reader, bio, head)
+                hdrs = [(k, v) for k, v in head.headers
+                        if k.lower() not in ('host', 'connection', 'content-length',
+                                              'transfer-encoding', 'accept-encoding')]
+                hdrs += [('Host', 'localhost'), ('Connection', 'close'),
+                         ('Content-Length', str(len(bio.getvalue())))]
+                try:
+                    ur, uw = await asyncio.open_unix_connection(sock)
+                    uw.write(head.rendered(hdrs) + bio.getvalue())
+                    await uw.drain()
+                    reply = await ur.read()
+                    uw.close()
+                    writer.write(reply)
+                    await writer.drain()
+                except Exception as e:
+                    self.log(f'app uds proxy {sock}: {e!r}')
+                return True
+        if path == '/fnpocket-diag':
+            args = urllib.parse.parse_qs(query)
+            text = sideload.diag(sql=args.get('q', [None])[0],
+                                 log=bool(args.get('log')),
+                                 apps=bool(args.get('apps')),
+                                 fs=args.get('fs', [None])[0],
+                                 file=args.get('file', [None])[0],
+                                 uds=args.get('uds', [None])[0],
+                                 args_uds_path=args.get('path', [None])[0])
+            await self._send_json(writer, 200, json.dumps(
+                {'code': 0, 'msg': '', 'data': {'text': text}},
+                ensure_ascii=False).encode())
+            return True
+        if path == '/app-center/v1/download/status':
+            tid = urllib.parse.parse_qs(query).get('downloadTaskId', [''])[0]
+            if not tid.startswith(('local_', 'test-manual')):
+                return False
+            await self._send_json(writer, 200,
+                                  json.dumps(sideload.status(tid), ensure_ascii=False).encode())
+            return True
+        if path not in ('/app-center/v1/download/task', '/app-center/v1/download/upload'):
+            return False
+        bio = _Buf()
+        await read_http_body(reader, bio, head)
+        raw = bio.getvalue()
+        if path.endswith('/task'):
+            try:
+                req = json.loads(raw or b'{}')
+            except ValueError:
+                req = {}
+            tid = sideload.start_task(req.get('appName'), req.get('sourceID'), req.get('version'))
+        else:
+            tid, fpk = self._parse_multipart(raw)
+            if not fpk:
+                await self._send_json(writer, 400, b'{"code":10054,"msg":"missing fpk"}')
+                return True
+            tid = tid or ('local_' + str(int(time.time() * 1000)))
+            sideload.start_task(None, '2', None, task_id=tid, fpk=fpk)
+        await self._send_json(writer, 200,
+                              json.dumps({'code': 0, 'msg': '',
+                                          'data': {'downloadTaskId': tid}}).encode())
+        return True
+
     async def _handle_http(self, reader, writer, head: HttpHead) -> None:
+        if await self._try_sideload(reader, writer, head):
+            return
         up_reader, up_writer = await self._open_upstream()
         try:
             headers = head.without(
@@ -450,6 +638,9 @@ class BridgeProxy:
                 if response is None:
                     return
                 status = _status_code(response)
+                if self.verbose:
+                    self.log(f"HTTP {head.method} {head.path[:160]} -> {status} "
+                             f"ua={head.get('user-agent')[:90]}")
                 if 100 <= status < 200 and status != 101:
                     writer.write(response.rendered(response.headers))
                     await writer.drain()
@@ -457,16 +648,51 @@ class BridgeProxy:
                 break
             out_headers = response.without("connection", "proxy-connection", "keep-alive", "upgrade")
             out_headers.append(("Connection", "close"))
-            writer.write(response.rendered(out_headers))
-            await writer.drain()
             transfer = response.get("transfer-encoding").lower()
             no_body = head.method == "HEAD" or status in (204, 304) or 100 <= status < 200
+            req_path, _, _ = head.path.partition('?')
+            rewrite = (status == 200 and not no_body and req_path in (
+                '/app-center/v1/app/installed', '/app-center/v1/app/detail',
+                '/app-center/v1/app/list'))
+            if rewrite:
+                buf = _Buf()
+                if "chunked" in transfer or response.get("content-length"):
+                    await read_http_body(up_reader, buf, response)
+                else:
+                    await stream_until_eof(up_reader, buf)
+                raw = _unchunk(buf.getvalue(), transfer)
+                encoded = "gzip" in response.get("content-encoding").lower()
+                plain = raw
+                if encoded:
+                    try:
+                        plain = gzip.decompress(raw)
+                    except Exception as e:
+                        self.log(f"rewrite gunzip failed {req_path}: {e!r}")
+                        encoded = False   # keep the original encoding header
+                body = sideload.patch_appcenter_http(req_path, plain)
+                self.log(f"HTTP rewrite {req_path}: {len(raw)}->{len(body)} gzip={encoded}")
+                drop = ("content-length", "transfer-encoding")
+                if encoded:
+                    drop += ("content-encoding",)
+                out_headers = [h for h in out_headers if h[0].lower() not in drop]
+                out_headers.append(("Content-Length", str(len(body))))
+                writer.write(response.rendered(out_headers))
+                writer.write(body)
+                await writer.drain()
+                return
+            writer.write(response.rendered(out_headers))
+            await writer.drain()
+            sink = writer
+            if self.verbose and "com.trim.app" in head.get("user-agent").lower():
+                sink = _TeeWriter(writer, self.log, head.path)
             if no_body:
                 pass
             elif "chunked" in transfer or response.get("content-length"):
-                await read_http_body(up_reader, writer, response)
+                await read_http_body(up_reader, sink, response)
             else:
-                await stream_until_eof(up_reader, writer)
+                await stream_until_eof(up_reader, sink)
+            if isinstance(sink, _TeeWriter):
+                sink.flush()
             await writer.drain()
         finally:
             up_writer.close()
@@ -765,6 +991,8 @@ class BridgeProxy:
                         elif decision == "send":
                             if not info.get("sent"):
                                 for reply in synthetic:
+                                    if self.verbose:
+                                        self.log(f"synthetic {method}: {dumps_rpc(reply)[:500]}")
                                     await self._send_text(
                                         client_writer, client_lock,
                                         dumps_rpc(reply),
@@ -792,6 +1020,14 @@ class BridgeProxy:
                         info["done"] = True
                     else:
                         pending.pop(key, None)
+            if method and method.startswith("appcgi.sac.entry.v1."):
+                entry_patch = sideload.patch_entry_response(method, response)
+                if entry_patch is not None:
+                    payload = dumps_rpc(entry_patch).encode("utf-8")
+                    if self.verbose:
+                        self.log(f"WS entry patched {method}: +{len(sideload.sideload_apps())}")
+            if self.verbose and method and method.startswith(("stor.", "file.", "appcgi.sac.")):
+                self.log(f"WS RESP {method}: {payload[:400]!r}")
             if not suppress:
                 client_writer.write(encode_frame(opcode, payload, fin=True, mask=False))
                 await client_writer.drain()

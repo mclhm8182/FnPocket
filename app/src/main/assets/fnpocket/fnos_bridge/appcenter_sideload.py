@@ -1,0 +1,577 @@
+"""FnPocket app-center sideload backend.
+
+Handles /app-center/v1/download/task, /upload and /status locally when the
+host PRoot environment cannot provide a real md/btrfs block volume for fnOS's
+native volume check (20001). Downloads official FPK via the public app-store
+API or accepts an uploaded FPK, unpacks it under /vol1/@appshare, registers the
+app in appcenter's PostgreSQL and starts its main service via a supervisor.
+"""
+import gzip
+import hashlib
+import io
+import json
+import os
+import random
+import re
+import stat
+import subprocess
+import tarfile
+import threading
+
+_INSTALL_LOCK = threading.Lock()
+import time
+
+API = 'https://aps.fnnas.com/api/v1'
+APIKEY = '0D072448-9FCF-4227-9584-1BA3BD83DB83'
+SECRET = 'Pn2u9sYpBC77RZtLcRxYoCm8DBQpuj'
+MACHINE = '705f461ac5df4ba094511ebf9bcdaf4aee4ef502'
+OSVER = '1.2.1011'
+PLAT = 'arm'
+TASK_DIR = '/var/log/fnpocket/sideload_tasks'
+VOL_ROOT = '/vol1'
+APP_NAMES = {
+    'trim.media': '影视',
+    'trim.photos': '相册',
+    'trim.music': '音乐',
+    'trim.docs': 'Office文档',
+    'trim.security': '安全中心',
+    'trim.text-editor': '文本编辑器',
+}
+
+
+def _log(msg):
+    try:
+        os.makedirs('/var/log/fnpocket', exist_ok=True)
+        with open('/var/log/fnpocket/appcenter_sideload.log', 'a') as f:
+            f.write(f'{time.strftime("%H:%M:%S")} {msg}\n')
+    except OSError:
+        pass
+
+
+def _task_path(task_id):
+    os.makedirs(TASK_DIR, exist_ok=True)
+    return os.path.join(TASK_DIR, re.sub(r'[^A-Za-z0-9_-]', '', task_id) + '.json')
+
+
+def _save_state(task_id, **fields):
+    p = _task_path(task_id)
+    tmp = p + '.tmp'
+    state = {'code': fields.pop('code', 0), 'msg': fields.pop('msg', ''),
+             'data': fields}
+    with open(tmp, 'w') as f:
+        json.dump(state, f, ensure_ascii=False)
+    os.replace(tmp, p)
+
+
+def status(task_id):
+    try:
+        with open(_task_path(task_id)) as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        return {'code': 10052, 'msg': 'task not found',
+                'data': {'status': 5, 'message': 'notfound', 'installed': False}}
+    return {'code': st.get('code', 0), 'msg': st.get('msg', ''), 'data': st.get('data', {})}
+
+
+def _sign(method, path, body=b''):
+    content = hashlib.md5(b'' if method == 'GET' else body).hexdigest()
+    nonce = random.randint(100000, 999999)
+    ts = int(time.time() * 1000)
+    sig = hashlib.md5(f'{SECRET}_{path}_{nonce}_{ts}_{content}_{APIKEY}'.encode()).hexdigest()
+    return f'nonce={nonce}&timestamp={ts}&sign={sig}'
+
+
+def _store_call(method, path, payload):
+    body = json.dumps(payload, ensure_ascii=False, separators=(',', ':')).encode()
+    cmd = ['curl', '-s', '-m', '30', '-X', method, API + path,
+           '-H', 'Accept: application/json', '-H', 'Content-Type: application/json',
+           '-H', 'User-Agent: fnos-store/1.0',
+           '-H', f'trim-platform: {PLAT}',
+           '-H', f'trim-os-version: {OSVER}',
+           '-H', f'trim-machine-id: {MACHINE}',
+           '-H', f'authx: {_sign(method, "/api/v1" + path, body)}',
+           '--data-binary', body.decode()]
+    return json.loads(subprocess.check_output(cmd, timeout=40))
+
+
+def fetch_fpk(app_name, version=None):
+    # 优先使用已缓存的 FPK（Mac 侧下载解密后推送），避免容器内 CDN 下载超时
+    local = f'/sdcard/Download/FnPocket/fpk/{app_name}.fpk'
+    if os.path.isfile(local) and os.path.getsize(local) > 1024:
+        _log(f'local cache hit {local}')
+        with open(local, 'rb') as f:
+            return f.read(), version
+    d = _store_call('GET', '/app/detail', {'appName': app_name, 'language': 'zh-CN'})
+    if d.get('code') != 0:
+        raise RuntimeError(f'detail failed: {d}')
+    info = d['data']
+    a = _store_call('POST', '/app/apply', {
+        'appName': info['appName'], 'version': version or info['lastVersion'],
+        'appId': info['appId'], 'language': 'zh-CN'})
+    if a.get('code') != 0:
+        raise RuntimeError(f'apply failed: {a}')
+    lease = a['data']
+    ct = subprocess.check_output(['curl', '-s', '--retry', '2', '--retry-delay', '2', '-m', '600', lease['downloadLink']], timeout=620)
+    if len(ct) != lease['fileSize'] or hashlib.md5(ct).hexdigest() != lease['checkSum']:
+        raise RuntimeError('download checksum mismatch')
+    material = f"{info['appName']}`{version or info['lastVersion']}`{lease['encryptBlock']}`trimAppCenter"
+    key = hashlib.sha256(material.encode()).digest()
+    p = subprocess.run(['openssl', 'enc', '-d', '-aes-256-cfb',
+                        '-K', key.hex(), '-iv', key[:16].hex()],
+                       input=ct, capture_output=True, timeout=60)
+    pt = p.stdout
+    if pt[257:263] != b'ustar\x00':
+        raise RuntimeError('decrypted payload is not ustar')
+    if not pt.endswith(b'\x00' * 1024):
+        pt += b'\x00' * ((512 - (len(pt) % 512)) % 512) + b'\x00' * 1024
+    buf = io.BytesIO()
+    with gzip.GzipFile(filename='', mtime=0, fileobj=buf) as gz:
+        gz.write(pt)
+    return buf.getvalue(), version or info['lastVersion']
+
+
+def _psql(sql, db='appcenter'):
+    p = '/tmp/fnpocket-appcenter-sideload.sql'
+    with open(p, 'w') as f:
+        f.write(sql + '\n')
+    os.chmod(p, 0o644)
+    r = subprocess.run(['su', '-s', '/bin/sh', 'postgres', '-c',
+                        f'psql -X -d {db} -f {p}'],
+                       capture_output=True, text=True, timeout=30)
+    return (r.stdout or '') + (r.stderr or '')
+
+
+def _safe_extract(tar, dest):
+    """Extract an FPK/app.tgz, refusing absolute or escaping member names."""
+    for member in tar.getmembers():
+        name = member.name
+        if name in ('', '.', './'):
+            continue  # ordinary root directory entry
+        if name.startswith('/') or '..' in name.split('/') or '\x00' in name:
+            raise RuntimeError(f'unsafe tar member {name!r}')
+    tar.extractall(dest)
+
+
+def _write_run_sh(dest, data, meta, app_name, main_bin, port):
+    """Build a supervisor entry point that honour's the FPK's own cmd scripts.
+
+    Official FPKs ship cmd/config + cmd/service (trim.music, BIN with no args)
+    or cmd/service-setup (trim.media, SERVICE_COMMAND[0] with --port/--root...).
+    Earlier versions invented a command line for every app, which made services
+    that take no flags exit immediately.
+    """
+    logf = f'{data}/logs/{app_name}.log'
+    rp = os.path.join(dest, 'fnpocket-run.sh')
+    lines = [
+        '#!/bin/bash',
+        f'export TRIM_APPDEST="{dest}"',
+        f'export TRIM_PKGVAR="{data}"',
+        f'export TRIM_PKGMETA="{meta}"',
+        f'export TRIM_PKGETC="{data}/etc"',
+        f'export TRIM_APPNAME="{app_name}"',
+        'export TRIM_USERNAME=admin',
+        'export TRIM_RUN_USERNAME=root',
+        'export TRIM_RUN_GROUPNAME=root',
+        f'export TRIM_TEMP_LOGFILE="{logf}"',
+        f'export INFRA_LOGGER_PATH="{data}/logs"',
+        'export PROFILES_ACTIVE=prod',
+        f'cd "{dest}"',
+        f'mkdir -p "{data}/logs" "{data}/etc" "{meta}"',
+        'if [ -f cmd/config ]; then',
+        '  . cmd/config',
+        '  exec env ${BIN} 2>&1',
+        'elif [ -f cmd/service-setup ]; then',
+        '  . cmd/service-setup',
+        '  exec env ${SERVICE_COMMAND[0]} 2>&1',
+        'else',
+        f'  exec "{main_bin}" --port={port} --root="{data}" --meta="{meta}" '
+        f'--static="{dest}" --trim-appname={app_name} --trim-username=admin '
+        f'--log-dir="{data}/logs" 2>&1',
+        'fi',
+    ]
+    with open(rp, 'w') as f:
+        f.write('\n'.join(lines) + '\n')
+    os.chmod(rp, 0o755)
+
+
+def install_fpk(fpk, task_id, expect_app=None, version=None):
+    with tarfile.open(fileobj=io.BytesIO(fpk), mode='r:gz') as t:
+        manifest = t.extractfile('manifest').read().decode('utf8', 'ignore')
+        app_tgz = t.extractfile('app.tgz').read()
+        fpk_members = [m.name for m in t.getmembers()]
+    kv = dict(re.findall(r'^([A-Za-z0-9_]+)="([^"]*)"', manifest, re.M))
+    app_name = expect_app or kv.get('appname')
+    if not app_name or not re.fullmatch(r'[A-Za-z0-9._-]+', app_name):
+        raise RuntimeError('manifest missing/invalid appname')
+    version = version or kv.get('version') or '1.0.0'
+    port = kv.get('service_port') or '8005'
+    desc = APP_NAMES.get(app_name, kv.get('display_name') or app_name)
+    dest = f'{VOL_ROOT}/@appshare/{app_name}'
+    data = f'{VOL_ROOT}/@appdata/{app_name}'
+    meta = f'{VOL_ROOT}/@appmeta/{app_name}'
+    for d in (dest, data, meta, f'{data}/logs', f'{data}/etc',
+              f'{VOL_ROOT}/@appshare', f'{VOL_ROOT}/@appdata', f'{VOL_ROOT}/@appmeta'):
+        os.makedirs(d, exist_ok=True)
+    # FPK root carries cmd/, config/, wizard/, icons and manifest; app.tgz
+    # carries the actual binary + web UI.  Both belong in TRIM_APPDEST.
+    with tarfile.open(fileobj=io.BytesIO(fpk), mode='r:gz') as t:
+        _safe_extract(t, dest)
+    with tarfile.open(fileobj=io.BytesIO(app_tgz), mode='r:gz') as a:
+        _safe_extract(a, dest)
+    for sub in ('cmd', 'wizard'):
+        for root, _dirs, files in os.walk(os.path.join(dest, sub)):
+            for fn in files:
+                os.chmod(os.path.join(root, fn), 0o755)
+    main_bin = None
+    for fn in sorted(os.listdir(dest)):
+        fp = os.path.join(dest, fn)
+        if not os.path.isfile(fp):
+            continue
+        try:
+            with open(fp, 'rb') as f:
+                if f.read(4) == b'\x7fELF':
+                    os.chmod(fp, 0o755)
+                    if main_bin is None:
+                        main_bin = fp
+        except OSError:
+            pass
+    if main_bin:
+        _write_run_sh(dest, data, meta, app_name, main_bin, port)
+    ensure_links()
+    # fnOS derives control.isOpen / appDetail.serviceUrl from this column.
+    service_url = app_url(app_name) if os.path.isfile(os.path.join(dest, 'static', 'index.html')) else f'/app/{app_name}/'
+    update = (f"UPDATE public.app SET service_url='{service_url}', path='{dest}', "
+              f"status='running', is_stop=false, is_uninstall=false, "
+              f"updated_at=now() WHERE app_name='{app_name}';")
+    sql = (update +
+           "INSERT INTO public.app (app_name,name,version,version_id,install_type,path,"
+           "install_volume_id,data_volume_id,data_share_volume_id,manual_install,min_size,"
+           "source,source_id,status,service_url,platform,is_stop,is_uninstall,created_at,updated_at) "
+           f"SELECT '{app_name}','{desc}','{version}',1,'root','{dest}',1,1,1,true,0,"
+           f"'official','2','running','{service_url}',%s,false,false,now(),now() "
+           "WHERE NOT EXISTS (SELECT 1 FROM public.app WHERE app_name='%s');") % (
+               "'arm'" if PLAT == 'arm' else "'x86'", app_name)
+    _log(f'SQL {_psql(sql).strip()}')
+    _log(f'installed {app_name} port={port} cmd={"cmd/config" if "cmd/config" in fpk_members else "cmd/service-setup" if "cmd/service-setup" in fpk_members else "fallback"} url={service_url}')
+    return {'appName': app_name, 'name': desc, 'version': version}
+
+
+def sideload_apps():
+    """Apps installed by this bridge (recognised by fnpocket-run.sh)."""
+    base = f'{VOL_ROOT}/@appshare'
+    out = {}
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return out
+    for name in names:
+        if not os.path.isfile(os.path.join(base, name, 'fnpocket-run.sh')):
+            continue
+        kv = {}
+        try:
+            with open(os.path.join(base, name, 'manifest')) as f:
+                kv = dict(re.findall(r'^([A-Za-z0-9_]+)="([^"]*)"', f.read(), re.M))
+        except OSError:
+            pass
+        out[name] = {'version': kv.get('version', ''),
+                     'port': kv.get('service_port') or '8005',
+                     'title': APP_NAMES.get(name, name)}
+    return out
+
+
+def ui_prefix(name):
+    """Real URL prefix the app's own index.html asks for (e.g. /music/)."""
+    idx = os.path.join(VOL_ROOT, '@appshare', name, 'static', 'index.html')
+    try:
+        with open(idx, encoding='utf8', errors='ignore') as f:
+            head = f.read(8192)
+    except OSError:
+        return None
+    m = re.search(r'(?:src|href)="/([A-Za-z0-9._-]+)/static/', head)
+    return m.group(1) if m else None
+
+
+def app_url(name):
+    return '/' + (ui_prefix(name) or f'app/{name}') + '/'
+
+
+def _entry_for(name, info):
+    return {
+        'entryKey': f'entry:fnpocket:{name}', 'source': 'appcenter',
+        'appName': name, 'appType': 'third-party', 'appID': name,
+        'entryName': name, 'title': info['title'],
+        'icon': f'/app-center-static/icon/{name}/icon_256.png',
+        'type': 'iframe',
+        'uri': {'protocol': '', 'host': '', 'port': '', 'path': app_url(name), 'fnDomain': ''},
+        'microApp': False, 'nativeApp': False,
+        'fullUrl': app_url(name), 'status': 'running',
+        'fileTypes': [], 'isDisplay': True, 'feature': {},
+    }
+
+
+def patch_entry_response(method, response):
+    """Add sideloaded apps to the desktop entry list / user desktop."""
+    apps = sideload_apps()
+    if not apps or response.get('result') != 'succ':
+        return None
+    data = response.get('data')
+    if not isinstance(data, dict) or not isinstance(data.get('list'), list):
+        return None
+    changed = False
+    if method.endswith('getEntryList'):
+        have = {e.get('appName') for e in data['list'] if isinstance(e, dict)}
+        for name, info in apps.items():
+            if name not in have:
+                data['list'].append(_entry_for(name, info))
+                changed = True
+    elif method.endswith('getUserDesktop'):
+        have = {e.get('name') for e in data['list'] if isinstance(e, dict)}
+        for name, info in apps.items():
+            if info['title'] in have:
+                continue
+            e = _entry_for(name, info)
+            data['list'].append({
+                'entryKey': e['entryKey'], 'source': 'appcenter',
+                'itemType': 'entry', 'name': info['title'],
+                'folderPath': '', 'sort': 900,
+                'entry': {'appType': '', 'sourceName': 'appcenter',
+                          'appName': name, 'serviceName': name,
+                          'appID': '', 'title': info['title'],
+                          'icon': e['icon'], 'openType': 'open',
+                          'gatewaySocket': '', 'gatewayPrefix': '',
+                          'url': {}, 'fullURL': e['fullUrl'],
+                          'fnConnectConfig': {'allowProxy': 0},
+                          'display': {'isAdmin': False, 'show': True, 'order': 0},
+                          'status': None, 'feature': {}, 'fileTypes': None,
+                          'state': '', 'microApp': False, 'nativeApp': False,
+                          'installTime': '', 'updateTime': ''}})
+            changed = True
+    return response if changed else None
+
+
+def patch_appcenter_http(path, raw):
+    """Give sideloaded apps the same control/open metadata the native
+    installer would have written, so the Web UI shows a working 打开 button."""
+    apps = sideload_apps()
+    _log(f'patch_http {path} apps={sorted(apps)} rawlen={len(raw)} rawhead={raw[:60]!r}')
+    if not apps:
+        return raw
+    try:
+        d = json.loads(raw)
+    except (ValueError, TypeError):
+        return raw
+    data = d.get('data')
+    if isinstance(data, dict) and isinstance(data.get('list'), list):
+        items = data['list']
+    elif isinstance(data, dict):
+        items = [data]
+    else:
+        return raw
+    changed = False
+    for it in items:
+        if not isinstance(it, dict) or it.get('appName') not in apps:
+            continue
+        name = it['appName']
+        ctrl = it.setdefault('control', {})
+        ctrl['isOpen'] = True
+        it['appServiceInfo'] = {'type': 'iframe', 'serviceName': name}
+        det = it.get('appDetail')
+        if isinstance(det, dict) and not det.get('serviceUrl'):
+            det['serviceUrl'] = app_url(name)
+        changed = True
+    if not changed:
+        return raw
+    out = json.dumps(d, ensure_ascii=False, separators=(',', ':')).encode('utf8')
+    _log(f'patch_http changed {path} {len(raw)}->{len(out)}')
+    return out
+
+
+def uds_for(prefix):
+    """Find the app service socket from the URL prefix it uses.
+
+    Prefixes come from each app's own index.html (/music/, /v/ ...), while the
+    socket is named after the package suffix (trim_music.socket,
+    trim_media.sock).  Resolve via the installed app list instead of guessing.
+    """
+    apps = [n for n in sideload_apps() if ui_prefix(n) == prefix]
+    # Only a real installed app's prefix may be proxied.  A loose substring
+    # match would send /app/token to com.trim.app.center.web.sock and break
+    # the desktop's login-token request.
+    if not apps:
+        return None
+    suffix = apps[0].split('.')[-1]
+    cands = [f'trim_{suffix}.socket', f'trim_{suffix}.sock',
+             f'{suffix}.socket', f'{suffix}.sock',
+             f'com.trim.{suffix}.socket']
+    for cand in cands:
+        p = '/var/run/' + cand
+        if os.path.exists(p):
+            return p
+    try:
+        for n in os.listdir('/var/run'):
+            if (n.endswith(('.socket', '.sock')) and suffix in n
+                    and not n.startswith('com.trim.app.center')):
+                return '/var/run/' + n
+    except OSError:
+        pass
+    return None
+
+
+def serve_static(path):
+    """Serve the FPK's own web UI and icon through the bridge (no nginx edit)."""
+    apps = sideload_apps()
+    import mimetypes
+    prefixes = {ui_prefix(n): n for n in apps if ui_prefix(n)}
+    pm = re.match(r'^/([A-Za-z0-9._-]+)/static/(.*)$', path)
+    if pm and pm.group(1) in prefixes and '..' not in pm.group(2).split('/'):
+        cand = os.path.join(VOL_ROOT, '@appshare', prefixes[pm.group(1)], 'static', pm.group(2))
+        if os.path.isfile(cand):
+            data = open(cand, 'rb').read()
+            mime = mimetypes.guess_type(cand)[0] or 'application/octet-stream'
+            if mime.startswith('text/') or mime in ('application/javascript', 'application/json', 'text/css'):
+                mime += '; charset=utf-8'
+            return data, mime
+    um = re.match(r'^/([A-Za-z0-9._-]+)/$', path)
+    if um and um.group(1) in prefixes:
+        cand = os.path.join(VOL_ROOT, '@appshare', prefixes[um.group(1)], 'static', 'index.html')
+        if os.path.isfile(cand):
+            return open(cand, 'rb').read(), 'text/html; charset=utf-8'
+    m = re.match(r'^/app/([A-Za-z0-9._-]+)/(.*)$', path)
+    fp = None
+    if m and m.group(1) in apps:
+        rel = (m.group(2) or 'index.html').split('?')[0]
+        if '..' not in rel.split('/'):
+            fp = os.path.join(VOL_ROOT, '@appshare', m.group(1), 'static', rel)
+            if os.path.isdir(fp):
+                fp = os.path.join(fp, 'index.html')
+    else:
+        m = re.match(r'^/app-center-static/icon/([A-Za-z0-9._-]+)/icon_256\.png$', path)
+        if m and m.group(1) in apps:
+            fp = os.path.join(VOL_ROOT, '@appshare', m.group(1), 'ICON_256.PNG')
+    if not fp or not os.path.isfile(fp):
+        return None, None
+    try:
+        with open(fp, 'rb') as f:
+            data = f.read()
+    except OSError:
+        return None, None
+    mime = mimetypes.guess_type(fp)[0] or 'application/octet-stream'
+    if mime.startswith('text/') or mime in ('application/javascript', 'application/json'):
+        mime += '; charset=utf-8'
+    return data, mime
+
+
+def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None):
+    """Read-only diagnostics for the local developer bridge."""
+    if uds:
+        import socket, posixpath
+        name = posixpath.basename(uds)
+        if not re.fullmatch(r'[A-Za-z0-9._-]+\.socket', name):
+            return 'uds not allowed'
+        try:
+            sk = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+            sk.settimeout(4)
+            sk.connect('/var/run/' + name)
+            path = args_uds_path or '/music/api/v1/initialization/state'
+            sk.sendall(('GET ' + path + ' HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n').encode())
+            buf = b''
+            while len(buf) < 8192:
+                c = sk.recv(65536)
+                if not c:
+                    break
+                buf += c
+            sk.close()
+            return repr(buf[:2500])
+        except Exception as e:
+            return repr(e)
+    if file:
+        import posixpath
+        name = posixpath.basename(file)
+        if not name.endswith('.log') or not re.fullmatch(r'[A-Za-z0-9._-]+', name):
+            return 'file not allowed'
+        try:
+            with open(posixpath.join('/var/log/fnpocket', name), errors='replace') as f:
+                return f.read()[-6000:]
+        except OSError as e:
+            return str(e)
+    if apps:
+        return json.dumps(sideload_apps(), ensure_ascii=False)
+    if fs:
+        allowed = ('/var/run', '/run/trim_app_cgi', '/run/fnpocket', '/usr/local/apps')
+        if fs not in allowed:
+            return 'fs not allowed'
+        out = []
+        try:
+            for n in sorted(os.listdir(fs)):
+                p = os.path.join(fs, n)
+                st = os.lstat(p)
+                out.append(f'{n} {"sock" if stat.S_ISSOCK(st.st_mode) else "dir" if stat.S_ISDIR(st.st_mode) else "file"} {st.st_size}')
+        except OSError as e:
+            return str(e)
+        return '\n'.join(out[:120])
+    if log:
+        try:
+            with open('/var/log/fnpocket/appcenter_sideload.log') as f:
+                return f.read()[-8000:]
+        except OSError as e:
+            return f'log unavailable: {e}'
+    if not sql:
+        return 'missing q'
+    low = sql.lstrip().lower()
+    allowed = low.startswith('select') or low.startswith((
+        'insert into public.app_', 'update public.app ',
+        'delete from public.app_', 'update public.app_service',
+        'update public.app_package'))
+    if not allowed:
+        return 'only SELECT and appcenter app_* writes are allowed'
+    return _psql(sql.strip().rstrip(';') + ';')
+
+
+def ensure_links():
+    """fnOS binaries hard-code /var/apps/<name>/target; our packages live in
+    /vol1/@appshare/<name>.  Bridge both with a user-space symlink."""
+    for name in sideload_apps():
+        try:
+            base = f'/var/apps/{name}'
+            os.makedirs(base, exist_ok=True)
+            link = f'{base}/target'
+            if not os.path.lexists(link):
+                os.symlink(f'{VOL_ROOT}/@appshare/{name}', link)
+                _log(f'link {link} -> @appshare/{name}')
+        except OSError as e:
+            _log(f'link failed {name}: {e!r}')
+
+
+def start_task(app_name, source_id, version, task_id=None, fpk=None):
+    tid = task_id or ('local_' + str(int(time.time() * 1000)))
+    _save_state(tid, code=0, msg='', status=1, message='running', progress=0,
+                packageType='cloud' if fpk is None else 'local',
+                packageSourceType='cloud' if fpk is None else 'upload',
+                path='', appName='', version='', name='', installed=False)
+    def work():
+        # PRoot 的每次文件操作都要过 ptrace；并发解多个大 FPK 会把 CPU/内存
+        # 打满并让 WebView 频闪，所以同一时刻只允许一个安装任务在解包。
+        with _INSTALL_LOCK:
+            ensure_links()
+            _work_impl()
+
+    def _work_impl():
+        try:
+            payload, ver = fpk, version
+            if payload is None:
+                _log(f'fetch {app_name} {ver}')
+                payload, ver = fetch_fpk(app_name, ver)
+            info = install_fpk(payload, tid, expect_app=app_name, version=ver)
+            _save_state(tid, code=0, msg='', status=2, message='success',
+                        progress=100, packageType='local', packageSourceType='cloud',
+                        path='', appName=info['appName'], version=info['version'],
+                        name=info['name'], installed=True)
+            _log(f'DONE {tid} {info}')
+        except Exception as e:
+            _log(f'FAIL {tid} {e!r}')
+            _save_state(tid, code=10050, msg=str(e)[:200], status=3,
+                        message='fail', progress=0, packageType='local',
+                        packageSourceType='cloud', path='', appName=app_name or '',
+                        version='', name='', installed=False)
+    threading.Thread(target=work, daemon=True).start()
+    return tid
