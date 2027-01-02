@@ -13,7 +13,9 @@ from __future__ import annotations
 
 import asyncio
 import gzip
+import hashlib
 import io
+import os
 import json
 import re
 import sys
@@ -39,7 +41,46 @@ from .protocol import (
 from .providers import BridgeState, ProviderRegistry
 from . import appcenter_sideload as sideload
 
-_APP_LIST_CACHE = {'reply': None, 'ts': 0.0, 'lock': None}
+_CACHEABLE = ('/app-center/v1/app/list', '/app-center/v1/app/installed',
+             '/app-center/v2/config/base-data', '/app-center/v1/sysconfig')
+_CACHE_DIR = '/var/log/fnpocket/httpcache'
+_CACHE_TTL = 1800
+_HTTP_CACHE = {'mem': {}}
+
+
+def _cache_file(path):
+    return os.path.join(_CACHE_DIR, hashlib.md5(path.encode()).hexdigest() + '.bin')
+
+
+def cache_get(path):
+    now = time.time()
+    m = _HTTP_CACHE['mem'].get(path)
+    if m and now - m[0] < _CACHE_TTL:
+        return m[1]
+    try:
+        fp = _cache_file(path)
+        st = os.stat(fp)
+        if now - st.st_mtime < _CACHE_TTL:
+            with open(fp, 'rb') as f:
+                reply = f.read()
+            _HTTP_CACHE['mem'][path] = (st.st_mtime, reply)
+            return reply
+    except OSError:
+        pass
+    return None
+
+
+def cache_put(path, reply):
+    try:
+        os.makedirs(_CACHE_DIR, exist_ok=True)
+        fp = _cache_file(path)
+        tmp = fp + '.tmp'
+        with open(tmp, 'wb') as f:
+            f.write(reply)
+        os.replace(tmp, fp)
+        _HTTP_CACHE['mem'][path] = (time.time(), reply)
+    except OSError:
+        pass
 
 
 def _unchunk(raw: bytes, transfer: str) -> bytes:
@@ -525,8 +566,8 @@ class BridgeProxy:
         except Exception:
             pass
 
-    async def _send_cached_app_list(self, writer) -> None:
-        writer.write(_APP_LIST_CACHE['reply'])
+    async def _send_cached_reply(self, writer, reply) -> None:
+        writer.write(reply)
         await writer.drain()
         writer.close()
         try:
@@ -599,11 +640,11 @@ class BridgeProxy:
                 {'code': 0, 'msg': '', 'data': {'isUpdateAvailable': False}},
                 ensure_ascii=False).encode())
             return True
-        if (path == '/app-center/v1/app/list' and head.method in ('GET', 'HEAD')
-                and _APP_LIST_CACHE['reply'] is not None
-                and time.time() - _APP_LIST_CACHE['ts'] < 1800):
-            await self._send_cached_app_list(writer)
-            return True
+        if path in _CACHEABLE and head.method in ('GET', 'HEAD'):
+            cached = cache_get(path)
+            if cached is not None:
+                await self._send_cached_reply(writer, cached)
+                return True
         if path == '/app-center/v1/uninstall/start':
             bio = _Buf()
             await read_http_body(reader, bio, head)
@@ -750,16 +791,15 @@ class BridgeProxy:
                 writer.write(body)
                 await writer.drain()
                 return
-            if req_path == '/app-center/v1/app/list' and status == 200 and not no_body:
+            if req_path in _CACHEABLE and status == 200 and not no_body:
                 buf = _Buf()
                 if "chunked" in transfer or response.get("content-length"):
                     await read_http_body(up_reader, buf, response)
                 else:
                     await stream_until_eof(up_reader, buf)
                 full = response.rendered(out_headers) + buf.getvalue()
-                _APP_LIST_CACHE['reply'] = full
-                _APP_LIST_CACHE['ts'] = time.time()
-                self.log(f'app list cached {len(full)}B (normal forward)')
+                cache_put(req_path, full)
+                self.log(f'cached {req_path} {len(full)}B (normal forward)')
                 writer.write(full)
                 await writer.drain()
                 return
