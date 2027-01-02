@@ -574,6 +574,19 @@ class BridgeProxy:
                 {'code': 0, 'msg': '', 'data': {'text': text}},
                 ensure_ascii=False).encode())
             return True
+        if path == '/app-center/v1/install/info':
+            # The Go installer tries to reach the cloud store for wizardInfo
+            # and hangs without a working upstream proxy; answer locally so
+            # the native install/task flow can be attempted.
+            a = urllib.parse.parse_qs(query)
+            name = a.get('appName', [''])[0]
+            ver = a.get('version', [''])[0]
+            info = {'appName': name, 'version': ver,
+                    'wizardInfo': {'installType': 'root', 'docker': False,
+                                   'needVolume': False, 'wizard': []}}
+            await self._send_json(writer, 200, json.dumps(
+                {'code': 0, 'msg': '', 'data': info}, ensure_ascii=False).encode())
+            return True
         if path == '/app-center/v1/download/status':
             tid = urllib.parse.parse_qs(query).get('downloadTaskId', [''])[0]
             if not tid.startswith(('local_', 'test-manual')):

@@ -425,7 +425,15 @@ def patch_appcenter_http(path, raw):
         name = it['appName']
         ctrl = it.setdefault('control', {})
         ctrl['isOpen'] = True
-        it['appServiceInfo'] = {'type': 'iframe', 'serviceName': name}
+        # The client also gates its 打开 button on a running status; the Go
+        # backend reports 'start' because it cannot see our PRoot services.
+        it['status'] = 'running'
+        # Fields observed in the client's libapp.so (AppCenterWebUiOpenType,
+        # openType, otherAppOpen, appCenterAppWebUIPage); a bare
+        # type/serviceName pair is not enough for its 打开 button.
+        it['appServiceInfo'] = {'type': 'iframe', 'serviceName': name,
+                                'openType': 'iframe', 'otherAppOpen': True,
+                                'url': app_url(name), 'title': it.get('name') or name}
         det = it.get('appDetail')
         if isinstance(det, dict) and not det.get('serviceUrl'):
             det['serviceUrl'] = app_url(name)
