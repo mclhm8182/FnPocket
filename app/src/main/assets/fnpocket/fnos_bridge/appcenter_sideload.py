@@ -371,14 +371,23 @@ def _entry_for(name, info):
     }
 
 
+def _backfill_all():
+    try:
+        ensure_entries()
+        ensure_app_auth()
+        rewrite_run_scripts()
+    except Exception as e:
+        _log(f'backfill failed: {e!r}')
+
+
 def patch_entry_response(method, response):
     """Add sideloaded apps to the desktop entry list / user desktop."""
     apps = sideload_apps()
     if apps and not _ENTRY_BACKFILL[0]:
         _ENTRY_BACKFILL[0] = True
-        ensure_entries()
-        ensure_app_auth()
-        rewrite_run_scripts()
+        # Never run psql/file scans on the asyncio request path: it blocked
+        # getEntryList for ~40s and made the desktop icons never appear.
+        threading.Thread(target=_backfill_all, daemon=True).start()
     if not apps or response.get('result') != 'succ':
         return None
     data = response.get('data')

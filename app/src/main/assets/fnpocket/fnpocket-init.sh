@@ -30,9 +30,10 @@ export FNOS_VOLUME_ALLOW_UNMOUNTED=1
 # 预加载顺序很重要：perm_access 先接住 trimfs magic faccessat，volume_semantics 管回收站/ACL，
 # libfnpocket-compat 最后兜底 PRoot 的 statx/access/mountinfo
 export LD_PRELOAD="/usr/lib/perm_access.so:/usr/lib/volume_semantics.so:/usr/lib/libfnpocket-compat.so"
-# 应用中心拉起的子应用会清空 LD_PRELOAD 环境变量；写 /etc/ld.so.preload
-# 让兼容层对容器内所有进程（含应用进程）自动生效。
-printf '%s\n' /usr/lib/perm_access.so /usr/lib/volume_semantics.so > /etc/ld.so.preload
+# 不再使用 /etc/ld.so.preload：全局注入会让容器内每个进程(bridge/nginx/curl)
+# 都加载两个 shim，PRoot 下每次权限/文件调用都被 ptrace 拦截，整体接口从
+# 秒级退化到 15 秒级。兼容层只通过上面的 LD_PRELOAD 给本脚本启动的服务注入。
+rm -f /etc/ld.so.preload
 log "compat runtime ready"
 
 # PostgreSQL 的 su/psql 不需要 fnOS 兼容层；NDK 版 compat 库在非 root uid 下会干扰它，
@@ -362,6 +363,13 @@ log "boot done"
       if [ -r "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
         continue
       fi
+      # 应用自身崩溃时不要每 7 秒重启一次：那会持续吃掉 CPU/IO，
+      # 拖慢容器启动、WS 应答与桌面图标加载。每个应用最多每 300 秒重试。
+      stamp="/run/fnpocket/app-$name.last"
+      now=$(date +%s)
+      last=$(cat "$stamp" 2>/dev/null || echo 0)
+      if [ $((now - last)) -lt 300 ]; then continue; fi
+      echo "$now" > "$stamp"
       nohup "$r" >> "$L/app-$name.log" 2>&1 &
       echo $! > "$pidf"
       log "sideload app $name started pid=$(cat "$pidf")"

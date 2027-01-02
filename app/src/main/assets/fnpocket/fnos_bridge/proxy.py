@@ -551,7 +551,11 @@ class BridgeProxy:
                     ur, uw = await asyncio.open_unix_connection(sock)
                     uw.write(head.rendered(hdrs) + bio.getvalue())
                     await uw.drain()
-                    reply = await ur.read()
+                    try:
+                        reply = await asyncio.wait_for(ur.read(), timeout=8)
+                    except asyncio.TimeoutError:
+                        reply = (b'HTTP/1.1 502 Bad Gateway\r\n'
+                                 b'Content-Length: 0\r\nConnection: close\r\n\r\n')
                     uw.close()
                     writer.write(reply)
                     await writer.drain()
