@@ -1028,6 +1028,11 @@ class BridgeProxy:
                     else:
                         pending.pop(key, None)
             if method and method.startswith("appcgi.sac.entry.v1."):
+                try:
+                    with open('/var/log/fnpocket/ws_methods.log', 'a') as mf:
+                        mf.write(method + '\n')
+                except OSError:
+                    pass
                 entry_patch = sideload.patch_entry_response(method, response)
                 if entry_patch is not None:
                     payload = dumps_rpc(entry_patch).encode("utf-8")

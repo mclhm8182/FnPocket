@@ -19,6 +19,7 @@ import tarfile
 import threading
 
 _INSTALL_LOCK = threading.Lock()
+_ENTRY_BACKFILL = [False]
 import time
 
 API = 'https://aps.fnnas.com/api/v1'
@@ -279,6 +280,7 @@ def install_fpk(fpk, task_id, expect_app=None, version=None):
            "WHERE NOT EXISTS (SELECT 1 FROM public.app WHERE app_name='%s');") % (
                "'arm'" if PLAT == 'arm' else "'x86'", app_name)
     _log(f'SQL {_psql(sql).strip()}')
+    register_entries(app_name, desc, service_url)
     _log(f'installed {app_name} port={port} cmd={"cmd/config" if "cmd/config" in fpk_members else "cmd/service-setup" if "cmd/service-setup" in fpk_members else "fallback"} url={service_url}')
     return {'appName': app_name, 'name': desc, 'version': version}
 
@@ -325,8 +327,8 @@ def app_url(name):
 
 def _entry_for(name, info):
     return {
-        'entryKey': f'entry:fnpocket:{name}', 'source': 'appcenter',
-        'appName': name, 'appType': 'third-party', 'appID': name,
+        'entryKey': f'entry:fnpocket:{name}', 'source': 'built-in',
+        'appName': name, 'appType': 'built-in', 'appID': name,
         'entryName': name, 'title': info['title'],
         'icon': f'/app-center-static/icon/{name}/icon_256.png',
         'type': 'iframe',
@@ -340,13 +342,16 @@ def _entry_for(name, info):
 def patch_entry_response(method, response):
     """Add sideloaded apps to the desktop entry list / user desktop."""
     apps = sideload_apps()
+    if apps and not _ENTRY_BACKFILL[0]:
+        _ENTRY_BACKFILL[0] = True
+        ensure_entries()
     if not apps or response.get('result') != 'succ':
         return None
     data = response.get('data')
     if not isinstance(data, dict) or not isinstance(data.get('list'), list):
         return None
     changed = False
-    if method.endswith('getEntryList'):
+    if method.endswith('getEntryList') or method.endswith('appStoreList'):
         have = {e.get('appName') for e in data['list'] if isinstance(e, dict)}
         for name, info in apps.items():
             if name not in have:
@@ -604,6 +609,43 @@ def ensure_links():
                 _log(f'link {link} -> @appshare/{name}')
         except OSError as e:
             _log(f'link failed {name}: {e!r}')
+
+
+def register_entries(app_name, desc, url):
+    """Write the three entry tables the official installer fills.
+
+    The mobile client's 全部应用 list is built from app_service/app_shortcut/
+    app_open, not from app alone.  Without these the app is installed but
+    invisible to any other client.
+    """
+    icon = f'/app-center-static/icon/{app_name}/icon_256.png'
+    sql = (
+        "INSERT INTO public.app_service (app_id,service_name,title,icon,type,url,"
+        "default_url,is_admin,control,full_url,no_display,gateway_socket,"
+        "gateway_prefix,feature,file_types,i18n_matadata,created_at,updated_at) "
+        f"SELECT id,'{app_name}','{desc}','{icon}','iframe','{url}','{url}',"
+        "false,'{}','',false,'','','{}','','',now(),now() "
+        "FROM public.app WHERE app_name='" + app_name + "' "
+        "AND NOT EXISTS (SELECT 1 FROM public.app_service WHERE service_name='" + app_name + "');"
+        "INSERT INTO public.app_shortcut (app_id,service_id,type,created_at,updated_at) "
+        "SELECT a.id,s.id,'desktop',now(),now() FROM public.app a, public.app_service s "
+        "WHERE a.app_name='" + app_name + "' AND s.service_name='" + app_name + "' "
+        "AND NOT EXISTS (SELECT 1 FROM public.app_shortcut k WHERE k.app_id=a.id);"
+        "INSERT INTO public.app_open (app_id,open_type,content) "
+        f"SELECT id,'url','{url}' FROM public.app WHERE app_name='" + app_name + "' "
+        "AND NOT EXISTS (SELECT 1 FROM public.app_open o "
+        "WHERE o.app_id=(SELECT id FROM public.app WHERE app_name='" + app_name + "'));"
+    )
+    _log(f'entries {app_name}: {_psql(sql).strip()}')
+
+
+def ensure_entries():
+    """Backfill entry tables for apps installed by older bridge versions."""
+    for name, info in sideload_apps().items():
+        try:
+            register_entries(name, info['title'], app_url(name))
+        except Exception as e:
+            _log(f'entries failed {name}: {e!r}')
 
 
 def start_task(app_name, source_id, version, task_id=None, fpk=None):

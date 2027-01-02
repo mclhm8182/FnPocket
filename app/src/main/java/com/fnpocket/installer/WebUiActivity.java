@@ -43,6 +43,7 @@ public class WebUiActivity extends Activity {
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable layoutFab;
     private View fabView;
+    private android.widget.LinearLayout offlineCard;
     private final Runnable retryTask = new Runnable() {
         @Override
         public void run() {
@@ -540,7 +541,9 @@ public class WebUiActivity extends Activity {
                 android.view.Gravity.CENTER);
         int side = dp(28);
         cardLp.setMargins(side, 0, side, 0);
+        offlineCard = card;
         frameRoot.addView(card, cardLp);
+        applyOfflineOrientation();
 
         android.widget.FrameLayout badge = new android.widget.FrameLayout(this);
         android.graphics.drawable.GradientDrawable iconBg = new android.graphics.drawable.GradientDrawable();
@@ -626,7 +629,8 @@ public class WebUiActivity extends Activity {
                 android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
         footLp.leftMargin = dp(28);
         footLp.rightMargin = dp(28);
-        footLp.bottomMargin = dp(36);
+        // 横屏下启动卡片是居中的，底部按钮要贴到系统导航区上沿，避免与卡片重叠
+        footLp.bottomMargin = Math.max(dp(4), fabBottomInset());
         frameRoot.addView(actions, footLp);
 
         offline = frameRoot;
@@ -634,6 +638,16 @@ public class WebUiActivity extends Activity {
         frame.addView(offline, new android.widget.FrameLayout.LayoutParams(
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.MATCH_PARENT));
+    }
+
+    /** 横屏高度小：收窄启动卡片上下内边距，给底部两个按钮留出可见间隔。 */
+    private void applyOfflineOrientation() {
+        if (offlineCard == null) return;
+        boolean land = getResources().getConfiguration().orientation
+                == android.content.res.Configuration.ORIENTATION_LANDSCAPE;
+        int px = dp(28);
+        offlineCard.setPadding(px, land ? dp(16) : dp(32), px, land ? dp(16) : dp(30));
+        offlineCard.requestLayout();
     }
 
     private android.graphics.drawable.Drawable badgeBg() {
@@ -820,6 +834,7 @@ public class WebUiActivity extends Activity {
         super.onConfigurationChanged(newConfig);
         applyTheme();
         if (frame != null && layoutFab != null) frame.post(layoutFab);
+        applyOfflineOrientation();
         if (web != null) applySafeArea(web);
     }
 
