@@ -567,7 +567,9 @@ class BridgeProxy:
                                  file=args.get('file', [None])[0],
                                  uds=args.get('uds', [None])[0],
                                  args_uds_path=args.get('path', [None])[0],
-                                 db=args.get('db', [None])[0])
+                                 db=args.get('db', [None])[0],
+                                 kick=args.get('kick', [None])[0],
+                                 read=args.get('read', [None])[0])
             await self._send_json(writer, 200, json.dumps(
                 {'code': 0, 'msg': '', 'data': {'text': text}},
                 ensure_ascii=False).encode())

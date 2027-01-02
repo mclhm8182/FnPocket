@@ -501,12 +501,36 @@ def serve_static(path):
     return data, mime
 
 
-def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None):
+def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None, kick=None, read=None):
     """Read-only diagnostics for the local developer bridge."""
+    if read:
+        # read-only inspection of a few known config files inside the rootfs
+        allowed = {
+            'nginx': '/usr/trim/nginx/conf/nginx.conf',
+            'sac': '/usr/trim/etc/sac.conf',
+        }
+        if read not in allowed:
+            return 'read not allowed'
+        try:
+            with open(allowed[read], errors='replace') as f:
+                return f.read()[-30000:]
+        except OSError as e:
+            return str(e)
+    if kick:
+        # let the supervisor restart one fnOS service so it reloads its tables
+        allowed = ('trim_open_gateway', 'accountsrv', 'trim_sac', 'rpc_broker')
+        if kick not in allowed:
+            return 'kick not allowed'
+        try:
+            subprocess.run(['pkill', '-f', '/usr/trim/bin/' + kick],
+                           capture_output=True, timeout=10)
+            return 'kicked ' + kick
+        except Exception as e:
+            return repr(e)
     if uds:
         import socket, posixpath
         name = posixpath.basename(uds)
-        if not re.fullmatch(r'[A-Za-z0-9._-]+\.socket', name):
+        if not re.fullmatch(r'[A-Za-z0-9._-]+\.(socket|sock)', name):
             return 'uds not allowed'
         try:
             sk = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
