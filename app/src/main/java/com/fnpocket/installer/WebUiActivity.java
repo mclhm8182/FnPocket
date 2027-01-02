@@ -383,7 +383,7 @@ public class WebUiActivity extends Activity {
                 + "pointer-events:none!important;z-index:2147483000!important;}"
                 // 桌面左侧应用栏是 fixed inset-y-0，默认从 y=0 起，会盖住安卓状态栏的时间
                 + "div[class~=\"inset-y-0\"][class~=\"left-0\"]{top:'+h+'px!important;bottom:'+nav+'px!important;}"
-                + "div[class~=\"inset-y-0\"][class~=\"left-0\"]>div[class~=\"py-4\"]{padding-top:4px!important;padding-bottom:4px!important;}"
+                + "div[class~=\"inset-y-0\"][class~=\"left-0\"]>div[class~=\"py-4\"]{padding-top:0!important;padding-bottom:0!important;}"
                 + "div[class~=\"inset-y-0\"][class~=\"left-0\"] div[class~=\"py-3\"]{padding-top:4px!important;padding-bottom:4px!important;}';"
                 + "var sc=document.getElementById('fnpocket-sb-scrim');"
                 + "if(!sc){sc=document.createElement('div');sc.id='fnpocket-sb-scrim';document.body.appendChild(sc);}"
