@@ -639,7 +639,10 @@ class BridgeProxy:
                 hdrs = [(k, v) for k, v in head.headers
                         if k.lower() not in ('host', 'connection', 'content-length',
                                               'transfer-encoding', 'accept-encoding')]
-                hdrs += [('Host', 'localhost'), ('Connection', 'close'),
+                # The app builds its OAuth callback from Host (sys/config ->
+                # data.nas_oauth.url).  Forcing localhost produced "://" there.
+                hdrs += [('Host', head.get('host') or 'localhost'),
+                         ('Connection', 'close'),
                          ('Content-Length', str(len(bio.getvalue())))]
                 timeout_reply = (b'HTTP/1.1 504 Gateway Timeout\r\n'
                                  b'Content-Length: 0\r\nConnection: close\r\n\r\n')

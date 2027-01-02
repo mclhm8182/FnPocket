@@ -198,6 +198,7 @@ def _write_run_sh(dest, data, meta, app_name, main_bin, port):
         '  . cmd/config',
         '  CMD="$BIN"',
         'elif [ -f cmd/service-setup ]; then',
+        '  [ -f cmd/common ] && . cmd/common',
         '  . cmd/service-setup',
         '  CMD="${SERVICE_COMMAND[0]}"',
         'else',
@@ -212,6 +213,10 @@ def _write_run_sh(dest, data, meta, app_name, main_bin, port):
         'if declare -F service_postinst >/dev/null 2>&1; then',
         '  service_postinst >/dev/null 2>&1 || true',
         'fi',
+        # cmd/common sets SVC_CWD=TRIM_PKGVAR for apps that resolve their
+        # database relative to the working directory (trim.photos).  Official
+        # cmd/main does `cd ${SVC_CWD}` before exec; our script did not.
+        'if [ -n "${SVC_CWD:-}" ]; then cd "$SVC_CWD"; fi',
         # Official fnOS launches app services as root: the binary creates its
         # /var/run/<app>.sock then chowns it to root:www-data.  Running it under
         # setpriv (the app account) makes that chown fail with EPERM and the
