@@ -516,7 +516,7 @@ def serve_static(path):
     def memo(data, mime):
         if len(data) <= 512 * 1024 and len(_STATIC_CACHE) < 200:
             _STATIC_CACHE[path] = (data, mime)
-        return memo(data, mime)
+        return data, mime
     pm = re.match(r'^/([A-Za-z0-9._-]+)/(?:static/)?(assets|locales)/(.*)$', path)
     if pm and pm.group(1) in prefixes and '..' not in pm.group(3).split('/'):
         cand = os.path.join(VOL_ROOT, '@appshare', prefixes[pm.group(1)],
