@@ -152,7 +152,9 @@ public class MainActivity extends Activity {
         title.setText("FnPocket");
         title.setTextSize(22);
         title.setTextColor(TEXT);
-        title.setTypeface(null, Typeface.BOLD);
+        // 中文黑体的黑体字重：sans-serif-black 比默认 sans 的 BOLD 更厚重，
+        // 与下方卡片标题的粗体风格一致，拉丁字母也不会显得细。
+        title.setTypeface(Typeface.create("sans-serif-black", Typeface.NORMAL), Typeface.BOLD);
         title.setGravity(Gravity.CENTER);
         title.setPadding(0, dp(10), 0, dp(2));
         hero.addView(title, lp(MP, WC));

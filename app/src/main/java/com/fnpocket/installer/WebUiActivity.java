@@ -42,6 +42,7 @@ public class WebUiActivity extends Activity {
     private int restartTries = 0;
     private final android.os.Handler handler = new android.os.Handler(android.os.Looper.getMainLooper());
     private Runnable layoutFab;
+    private View fabView;
     private final Runnable retryTask = new Runnable() {
         @Override
         public void run() {
@@ -214,12 +215,16 @@ public class WebUiActivity extends Activity {
         final android.widget.FrameLayout.LayoutParams fabLp = flp;
         final android.content.SharedPreferences sp = getSharedPreferences("fnpocket_ui", MODE_PRIVATE);
         final int spacing = dp(10);
+        // 上边界取真实状态栏高度（不盖住状态栏），下边界只留很小的安全边距，
+        // 否则按钮被钉在离屏幕下缘 56dp 处，左下角/右下角都拖不到。
+        int sbId = getResources().getIdentifier("status_bar_height", "dimen", "android");
+        final int topInset = sbId > 0 ? getResources().getDimensionPixelSize(sbId) : dp(24);
         layoutFab = () -> {
             if (frame.getWidth() <= 0 || frame.getHeight() <= 0) return;
             boolean right = sp.getBoolean("fab_right", true);
             float yr = sp.getFloat("fab_y_ratio", 0.72f);
-            int minY = dp(48);
-            int maxY = Math.max(minY, frame.getHeight() - fabH - dp(56));
+            int minY = topInset;
+            int maxY = Math.max(minY, frame.getHeight() - fabH - fabBottomInset());
             int y = Math.max(minY, Math.min(maxY,
                     Math.round(minY + yr * (maxY - minY))));
             int maxX = Math.max(spacing, frame.getWidth() - fabW - spacing);
@@ -242,16 +247,16 @@ public class WebUiActivity extends Activity {
                 int dy = Math.round(ev.getRawY() - down[1]);
                 if (Math.abs(dx) > 6 || Math.abs(dy) > 6) moved[0] = true;
                 int maxX = Math.max(spacing, frame.getWidth() - fabW - spacing);
-                int maxY = Math.max(dp(48), frame.getHeight() - fabH - dp(56));
+                int maxY = Math.max(topInset, frame.getHeight() - fabH - fabBottomInset());
                 fabLp.leftMargin = Math.max(spacing, Math.min(maxX, start[0] + dx));
-                fabLp.topMargin = Math.max(dp(48), Math.min(maxY, start[1] + dy));
+                fabLp.topMargin = Math.max(topInset, Math.min(maxY, start[1] + dy));
                 v.setLayoutParams(fabLp);
             } else if (action == android.view.MotionEvent.ACTION_UP) {
                 if (moved[0]) {
                     // 松手自动贴左/右边，纵向比例按当前画布归一化保存，横竖屏切换都可见
                     boolean right = (fabLp.leftMargin + fabW / 2f) >= frame.getWidth() / 2f;
-                    int minY = dp(48);
-                    int maxY = Math.max(minY, frame.getHeight() - fabH - dp(56));
+                    int minY = topInset;
+                    int maxY = Math.max(minY, frame.getHeight() - fabH - fabBottomInset());
                     float yr = maxY > minY ? (fabLp.topMargin - minY) / (float) (maxY - minY) : 0f;
                     sp.edit().putBoolean("fab_right", right).putFloat("fab_y_ratio", yr).apply();
                     layoutFab.run();
@@ -261,9 +266,16 @@ public class WebUiActivity extends Activity {
             }
             return true;
         });
+        // 横竖屏/窗口尺寸变化后强制按新画布重算，避免按钮保留上一屏的绝对坐标跑到屏幕外。
+        frame.addOnLayoutChangeListener((v, l, t, r, b, ol, ot, or, ob) -> {
+            if (r - l != or - ol || b - t != ob - ot) layoutFab.run();
+        });
+        fabView = fab;
+        // 等待页底部已有「查看日志 / 返回设置」，悬浮设置入口等真实页面出现后再显示
+        fab.setVisibility(View.GONE);
         fab.post(layoutFab);
         buildOfflineView();
-        frame.addView(fab, flp); // 置于等待层之上，启动等待期间也能点设置
+        frame.addView(fab, flp);
         setContentView(frame);
         // 边缘到边缘：状态栏透明，WebView 直接铺到屏幕顶端，
         // fnOS 壁纸从 y=0 连续延伸，不再出现纯色状态栏与页面之间的硬分界线。
@@ -355,17 +367,24 @@ public class WebUiActivity extends Activity {
      */
     private void applySafeArea(WebView v) {
         // CSS 用的是 dp（CSS px），而 status_bar_height 返回物理像素，必须除以 density
-        final int h = Math.round(statusBarHeight() / getResources().getDisplayMetrics().density);
-        String js = "(function(){var h=" + h + ";"
+        final float density = getResources().getDisplayMetrics().density;
+        final int h = Math.round(statusBarHeight() / density);
+        // 底部系统导航区（全面屏手势条 / 三键导航），转成 CSS px 给网页用
+        final int nav = Math.round(fabBottomInset() / density);
+        String js = "(function(){var h=" + h + ",nav=" + nav + ";"
                 + "var st=document.getElementById('fnpocket-safe-style');"
                 + "if(!st){st=document.createElement('style');st.id='fnpocket-safe-style';document.head.appendChild(st);}"
                 + "st.textContent='"
-                + "html{--fnpocket-sb:'+h+'px!important;}"
+                + "html{--fnpocket-sb:'+h+'px!important;--fnpocket-nav:'+nav+'px!important;}"
                 + "body,#app{padding-top:'+h+'px!important;box-sizing:border-box!important;}"
                 + "#root>div>div.absolute.inset-0{top:-'+h+'px!important;height:calc(100% + '+h+'px)!important;}"
                 + "#fnpocket-sb-scrim{position:fixed!important;top:0!important;left:0!important;right:0!important;"
                 + "height:'+h+'px!important;background:linear-gradient(180deg,rgba(0,0,0,.20),rgba(0,0,0,0))!important;"
-                + "pointer-events:none!important;z-index:2147483000!important;}';"
+                + "pointer-events:none!important;z-index:2147483000!important;}"
+                // 桌面左侧应用栏是 fixed inset-y-0，默认从 y=0 起，会盖住安卓状态栏的时间
+                + "div[class~=\"inset-y-0\"][class~=\"left-0\"]{top:'+h+'px!important;bottom:'+nav+'px!important;}"
+                + "div[class~=\"inset-y-0\"][class~=\"left-0\"]>div[class~=\"py-4\"]{padding-top:4px!important;padding-bottom:4px!important;}"
+                + "div[class~=\"inset-y-0\"][class~=\"left-0\"] div[class~=\"py-3\"]{padding-top:4px!important;padding-bottom:4px!important;}';"
                 + "var sc=document.getElementById('fnpocket-sb-scrim');"
                 + "if(!sc){sc=document.createElement('div');sc.id='fnpocket-sb-scrim';document.body.appendChild(sc);}"
                 + "function enableTouchDrag(doc){if(!doc||doc.__fnpocketDrag)return;doc.__fnpocketDrag=true;"
@@ -390,8 +409,8 @@ public class WebUiActivity extends Activity {
                 // 这样点“最大化”时 fnOS 自己的全屏尺寸仍能生效
                 + ".trim-ui__app-layout--window.trim-ui__app-layout--window{"
                 + "--app-window-default-width:calc(100vw - 74px)!important;"
-                + "--app-window-default-height:calc(100vh - 82px)!important;"
-                + "max-width:calc(100vw - 8px)!important;max-height:calc(100vh - 32px)!important;"
+                + "--app-window-default-height:calc(100vh - '+(h+nav)+'px)!important;"
+                + "max-width:calc(100vw - 8px)!important;max-height:calc(100vh - '+(h+nav)+'px)!important;"
                 + "border-radius:8px!important;}"
                 + ".base-TabPanel-root{min-width:0!important;}"
                 // 通用：系统设置/应用中心/下载等窗口的 220px 竖排菜单收窄，避免把内容挤成竖排字
@@ -411,6 +430,23 @@ public class WebUiActivity extends Activity {
                 + "try{f.addEventListener('load',function(){fitDoc(f.contentDocument);fitFrames();});"
                 + "fitDoc(f.contentDocument);}catch(e){}});}"
                 + "fitFrames();"
+                // 窗口拖拽/缩小后必须留出可点的部分，不能整个钻进状态栏、手势条或屏幕边缘
+                + "function clampWindows(){try{var pad=12,bot="+nav+",minv=88,sb="+h+";"
+                + "var W=window.innerWidth,H=window.innerHeight;"
+                + "var ws=document.querySelectorAll('.trim-ui__app-layout--window');"
+                + "for(var i=0;i<ws.length;i++){var w=ws[i],r=w.getBoundingClientRect();"
+                + "if(!r.width||!r.height)continue;"
+                + "var p=w.offsetParent?w.offsetParent.getBoundingClientRect():{left:0,top:0};"
+                + "var minL=pad,maxL=W-pad-minv,minT=sb,maxT=H-bot-minv;"
+                + "var vl=Math.max(minL,Math.min(maxL,r.left)),vt=Math.max(minT,Math.min(maxT,r.top));"
+                + "if(Math.abs(vl-r.left)>1||Math.abs(vt-r.top)>1){"
+                + "w.style.left=(vl-p.left)+'px';w.style.top=(vt-p.top)+'px';}}}catch(e){}}"
+                + "if(!window.__fnpocketClamp){window.__fnpocketClamp=true;"
+                + "setInterval(clampWindows,1500);"
+                + "document.addEventListener('mouseup',function(){setTimeout(clampWindows,60);},true);"
+                + "document.addEventListener('touchend',function(){setTimeout(clampWindows,120);},true);"
+                + "window.addEventListener('resize',clampWindows);}"
+                + "clampWindows();"
                 + "if(!window.__fnpocketFitObserver){window.__fnpocketFitObserver=new MutationObserver(fitFrames);"
                 + "window.__fnpocketFitObserver.observe(document.body,{childList:true,subtree:true});}"
                 + "})();";
@@ -515,7 +551,7 @@ public class WebUiActivity extends Activity {
         iconFg.setImageResource(R.mipmap.ic_launcher_foreground);
         iconFg.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
         badge.addView(iconFg, new android.widget.FrameLayout.LayoutParams(MP, MP));
-        android.widget.LinearLayout.LayoutParams badgeLp = new android.widget.LinearLayout.LayoutParams(dp(56), dp(56));
+        android.widget.LinearLayout.LayoutParams badgeLp = new android.widget.LinearLayout.LayoutParams(dp(48), dp(48));
         badgeLp.bottomMargin = dp(14);
         card.addView(badge, badgeLp);
 
@@ -571,19 +607,25 @@ public class WebUiActivity extends Activity {
         android.widget.LinearLayout actions = new android.widget.LinearLayout(this);
         actions.setOrientation(android.widget.LinearLayout.HORIZONTAL);
         actions.setGravity(android.view.Gravity.CENTER);
+        // 两个等宽的同款圆角矩形卡片，与主界面/日志页的次级操作一致，不用竖线分隔
         android.widget.TextView log = linkButton("查看日志");
         android.widget.TextView back = linkButton("返回设置");
         log.setOnClickListener(v -> startActivity(new android.content.Intent(this, LogActivity.class)));
         back.setOnClickListener(v -> finish());
-        actions.addView(log);
-        View divider = new View(this);
-        divider.setBackgroundColor(C_DIVIDER);
-        actions.addView(divider, new android.widget.LinearLayout.LayoutParams(dp(1), dp(16)));
-        actions.addView(back);
+        android.widget.LinearLayout.LayoutParams blp = new android.widget.LinearLayout.LayoutParams(
+                0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        blp.rightMargin = dp(6);
+        android.widget.LinearLayout.LayoutParams blp2 = new android.widget.LinearLayout.LayoutParams(
+                0, android.widget.LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        blp2.leftMargin = dp(6);
+        actions.addView(log, blp);
+        actions.addView(back, blp2);
         android.widget.FrameLayout.LayoutParams footLp = new android.widget.FrameLayout.LayoutParams(
-                android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
+                android.widget.FrameLayout.LayoutParams.MATCH_PARENT,
                 android.widget.FrameLayout.LayoutParams.WRAP_CONTENT,
                 android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL);
+        footLp.leftMargin = dp(28);
+        footLp.rightMargin = dp(28);
         footLp.bottomMargin = dp(36);
         frameRoot.addView(actions, footLp);
 
@@ -604,10 +646,17 @@ public class WebUiActivity extends Activity {
     private android.widget.TextView linkButton(String text) {
         android.widget.TextView t = new android.widget.TextView(this);
         t.setText(text);
-        t.setTextSize(13);
-        t.setTextColor(C_LINK);
+        t.setTextSize(14);
+        t.setTextColor(C_TITLE);
+        t.setTypeface(android.graphics.Typeface.DEFAULT);
         t.setGravity(android.view.Gravity.CENTER);
-        t.setPadding(dp(20), dp(10), dp(20), dp(10));
+        t.setPadding(dp(8), dp(12), dp(8), dp(12));
+        android.graphics.drawable.GradientDrawable bg = new android.graphics.drawable.GradientDrawable();
+        // 用比页面背景略深一档的填充色勾边界，不用 elevation：系统光源会把
+        // 底部圆角 View 的投影裁成偏左下的弧边，看起来像灰色毛边。
+        bg.setColor(C_PANEL);
+        bg.setCornerRadius(dp(18));
+        t.setBackground(bg);
         t.setClickable(true);
         return t;
     }
@@ -625,7 +674,7 @@ public class WebUiActivity extends Activity {
             if (err != null && !err.isEmpty()) waitHint.setText(err);
         } else {
             offlineTitle.setText("正在启动飞牛后台");
-            offlineDetail.setText("初始化数据库与服务，首次约需 30–90 秒");
+            offlineDetail.setText("正在恢复后台服务，通常需要 30–90 秒");
             waitBar.setVisibility(View.VISIBLE);
             waitHint.setVisibility(View.VISIBLE);
             retryBtn.setVisibility(View.GONE);
@@ -654,6 +703,7 @@ public class WebUiActivity extends Activity {
             waitedSec = 0;
             restartTries = 0;
             offline.setVisibility(View.VISIBLE);
+            if (fabView != null) fabView.setVisibility(View.GONE);
             updateOfflineText();
             handler.removeCallbacks(retryTask);
             handler.postDelayed(retryTask, 1500);
@@ -663,6 +713,7 @@ public class WebUiActivity extends Activity {
     private void hideOffline() {
         setOfflineStatusBar(false);
         if (offline != null) offline.setVisibility(View.GONE);
+        if (fabView != null) fabView.setVisibility(View.VISIBLE);
         if (offlineShown) {
             offlineShown = false;
             handler.removeCallbacks(retryTask);
@@ -740,6 +791,18 @@ public class WebUiActivity extends Activity {
         } catch (Exception ignored) {
         }
         return 0;
+    }
+
+    /** 底部系统导航区（全面屏手势条 / 三键导航）高度，按钮不能压到它上面。 */
+    private int fabBottomInset() {
+        int nav = 0;
+        if (frame != null) {
+            android.view.WindowInsets wi = frame.getRootWindowInsets();
+            if (wi != null) nav = wi.getSystemWindowInsetBottom();
+        }
+        int id = getResources().getIdentifier("navigation_bar_height", "dimen", "android");
+        int dimen = id > 0 ? getResources().getDimensionPixelSize(id) : 0;
+        return Math.max(dp(8), Math.max(nav, dimen)) + dp(4);
     }
 
     private int dp(int v) {
