@@ -424,7 +424,13 @@ public class WebUiActivity extends Activity {
                 + ".trim-os__app-layout--files-container .base-Tab-root{padding:4px!important;}"
                 // 下载中心等独立 iframe 应用也有 220px 固定侧栏，收窄避免挤出操作按钮
                 + "div[class*=\"w-[220px]\"]{width:108px!important;flex-shrink:0!important;}"
-                + "div[class*=\"w-[220px]\"] *{white-space:nowrap!important;font-size:11px!important;}';"
+                + "div[class*=\"w-[220px]\"] *{white-space:nowrap!important;font-size:11px!important;}"
+                // 桌面图标原生 144x120/52px, 侧栏只有 25px; 手机横屏网格仅 719x392,
+                // 16 个格子放不下会显示不全。收小格子与图标，四行即可容下全部。
+                + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"]{width:96px!important;height:84px!important;padding-top:10px!important;gap:4px!important;}"
+                + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"] [class~=\"size-[52px]\"]{width:36px!important;height:36px!important;}"
+                + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"] [class~=\"!h-[52px]\"]{height:36px!important;width:36px!important;}"
+                + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"] [class~=\"max-w-[128px]\"]{font-size:11px!important;}';"
                 + "}"
                 + "fitDoc(document);"
                 + "function fitFrames(){[].slice.call(document.querySelectorAll('iframe')).forEach(function(f){"
