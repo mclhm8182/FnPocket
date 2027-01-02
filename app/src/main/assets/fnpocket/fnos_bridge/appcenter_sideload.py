@@ -21,6 +21,7 @@ import threading
 _INSTALL_LOCK = threading.Lock()
 _ENTRY_BACKFILL = [False]
 _UI_PREFIX_CACHE = {}
+_STATIC_CACHE = {}
 _APPS_CACHE = {'t': 0.0, 'v': {}}
 import time
 
@@ -510,6 +511,12 @@ def serve_static(path):
     prefixes = {ui_prefix(n): n for n in apps if ui_prefix(n)}
     # Apps use three shapes: /music/static/assets/x.js, /v/assets/x.js,
     # /p/assets/x.js.  All resolve under the package's own static/ tree.
+    if path in _STATIC_CACHE:
+        return _STATIC_CACHE[path]
+    def memo(data, mime):
+        if len(data) <= 512 * 1024 and len(_STATIC_CACHE) < 200:
+            _STATIC_CACHE[path] = (data, mime)
+        return memo(data, mime)
     pm = re.match(r'^/([A-Za-z0-9._-]+)/(?:static/)?(assets|locales)/(.*)$', path)
     if pm and pm.group(1) in prefixes and '..' not in pm.group(3).split('/'):
         cand = os.path.join(VOL_ROOT, '@appshare', prefixes[pm.group(1)],
@@ -519,7 +526,7 @@ def serve_static(path):
             mime = mimetypes.guess_type(cand)[0] or 'application/octet-stream'
             if mime.startswith('text/') or mime in ('application/javascript', 'application/json', 'text/css'):
                 mime += '; charset=utf-8'
-            return data, mime
+            return memo(data, mime)
     sm = re.match(r'^/([A-Za-z0-9._-]+)/static/(.*)$', path)
     if sm and sm.group(1) in prefixes and '..' not in sm.group(2).split('/'):
         cand = os.path.join(VOL_ROOT, '@appshare', prefixes[sm.group(1)], 'static', sm.group(2).split('?')[0])
@@ -528,12 +535,12 @@ def serve_static(path):
             mime = mimetypes.guess_type(cand)[0] or 'application/octet-stream'
             if mime.startswith('text/') or mime in ('application/javascript', 'application/json', 'text/css'):
                 mime += '; charset=utf-8'
-            return data, mime
+            return memo(data, mime)
     um = re.match(r'^/([A-Za-z0-9._-]+)/$', path)
     if um and um.group(1) in prefixes:
         cand = os.path.join(VOL_ROOT, '@appshare', prefixes[um.group(1)], 'static', 'index.html')
         if os.path.isfile(cand):
-            return open(cand, 'rb').read(), 'text/html; charset=utf-8'
+            return memo(open(cand, 'rb').read(), 'text/html; charset=utf-8')
     m = re.match(r'^/app/([A-Za-z0-9._-]+)/(.*)$', path)
     fp = None
     if m and m.group(1) in apps:
@@ -556,7 +563,7 @@ def serve_static(path):
     mime = mimetypes.guess_type(fp)[0] or 'application/octet-stream'
     if mime.startswith('text/') or mime in ('application/javascript', 'application/json'):
         mime += '; charset=utf-8'
-    return data, mime
+    return memo(data, mime)
 
 
 def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None, kick=None, read=None, strings=None, match=None):

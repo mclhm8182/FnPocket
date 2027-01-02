@@ -39,6 +39,9 @@ from .protocol import (
 from .providers import BridgeState, ProviderRegistry
 from . import appcenter_sideload as sideload
 
+_APP_LIST_CACHE = {'reply': None, 'ts': 0.0, 'lock': None}
+
+
 def _unchunk(raw: bytes, transfer: str) -> bytes:
     """read_http_body keeps chunk framing; decode it before rewriting JSON."""
     if "chunked" not in transfer:
@@ -522,6 +525,15 @@ class BridgeProxy:
         except Exception:
             pass
 
+    async def _send_cached_app_list(self, writer) -> None:
+        writer.write(_APP_LIST_CACHE['reply'])
+        await writer.drain()
+        writer.close()
+        try:
+            await writer.wait_closed()
+        except Exception:
+            pass
+
     async def _try_sideload(self, reader, writer, head: HttpHead) -> bool:
         """Handle app-center download/upload/status locally on PRoot directory volumes."""
         path, _, query = head.path.partition('?')
@@ -579,6 +591,18 @@ class BridgeProxy:
             await self._send_json(writer, 200, json.dumps(
                 {'code': 0, 'msg': '', 'data': {'text': text}},
                 ensure_ascii=False).encode())
+            return True
+        if path == '/app-center/v1/check-update' and head.method in ('GET', 'HEAD'):
+            # Go installer contacts the cloud store for this; ~12s on a cold
+            # desktop. The answer in this offline setup is always "no update".
+            await self._send_json(writer, 200, json.dumps(
+                {'code': 0, 'msg': '', 'data': {'isUpdateAvailable': False}},
+                ensure_ascii=False).encode())
+            return True
+        if (path == '/app-center/v1/app/list' and head.method in ('GET', 'HEAD')
+                and _APP_LIST_CACHE['reply'] is not None
+                and time.time() - _APP_LIST_CACHE['ts'] < 1800):
+            await self._send_cached_app_list(writer)
             return True
         if path == '/app-center/v1/uninstall/start':
             bio = _Buf()
@@ -724,6 +748,19 @@ class BridgeProxy:
                 out_headers.append(("Content-Length", str(len(body))))
                 writer.write(response.rendered(out_headers))
                 writer.write(body)
+                await writer.drain()
+                return
+            if req_path == '/app-center/v1/app/list' and status == 200 and not no_body:
+                buf = _Buf()
+                if "chunked" in transfer or response.get("content-length"):
+                    await read_http_body(up_reader, buf, response)
+                else:
+                    await stream_until_eof(up_reader, buf)
+                full = response.rendered(out_headers) + buf.getvalue()
+                _APP_LIST_CACHE['reply'] = full
+                _APP_LIST_CACHE['ts'] = time.time()
+                self.log(f'app list cached {len(full)}B (normal forward)')
+                writer.write(full)
                 await writer.drain()
                 return
             writer.write(response.rendered(out_headers))
