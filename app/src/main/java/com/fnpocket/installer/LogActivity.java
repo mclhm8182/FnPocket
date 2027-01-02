@@ -30,23 +30,26 @@ public class LogActivity extends Activity {
 
     private TextView body;
     private ScrollView scroll;
+    private boolean night = false;
+    private int C_BG, C_CARD, C_STROKE, C_TEXT, C_BTN_BG, C_BTN_TEXT;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
         super.onCreate(savedInstanceState);
         setTitle("运行日志");
+        applyTheme();
 
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
-        root.setBackgroundColor(Color.parseColor("#F5F6F8"));
+        root.setBackgroundColor(C_BG);
         root.setPadding(dp(14), dp(14), dp(14), dp(14));
 
         LinearLayout bar = new LinearLayout(this);
         bar.setOrientation(LinearLayout.HORIZONTAL);
 
-        Button refresh = smallButton("刷新");
-        Button export = smallButton("导出并分享");
-        Button clear = smallButton("清空");
+        TextView refresh = smallButton("刷新");
+        TextView export = smallButton("导出并分享");
+        TextView clear = smallButton("清空");
         bar.addView(refresh, new LinearLayout.LayoutParams(0, WC, 1));
         spacer(bar, dp(8));
         bar.addView(export, new LinearLayout.LayoutParams(0, WC, 1.4f));
@@ -56,28 +59,32 @@ public class LogActivity extends Activity {
 
         scroll = new ScrollView(this);
         GradientDrawable card = new GradientDrawable();
-        card.setColor(Color.WHITE);
-        card.setCornerRadius(dp(12));
+        card.setColor(C_CARD);
+        card.setCornerRadius(dp(18));
         scroll.setBackground(card);
         body = new TextView(this);
         body.setTextSize(11);
         body.setTypeface(Typeface.MONOSPACE);
-        body.setTextColor(Color.parseColor("#1F2937"));
+        body.setTextColor(C_TEXT);
         body.setTextIsSelectable(true);
         body.setPadding(dp(12), dp(12), dp(12), dp(12));
         body.setLineSpacing(0, 1.15f);
         scroll.addView(body);
-        root.addView(scroll, new LinearLayout.LayoutParams(MP, 0, 1));
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(MP, 0, 1);
+        slp.topMargin = dp(12);
+        root.addView(scroll, slp);
 
         setContentView(root);
         // 状态栏跟随应用主色，避免系统默认的灰色底
         {
             android.view.Window w = getWindow();
             w.addFlags(android.view.WindowManager.LayoutParams.FLAG_DRAWS_SYSTEM_BAR_BACKGROUNDS);
-            w.setStatusBarColor(Color.parseColor("#F5F6F8"));
+            w.setStatusBarColor(C_BG);
             android.view.View decor = w.getDecorView();
-            decor.setSystemUiVisibility(decor.getSystemUiVisibility()
-                    | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR);
+            int flags = decor.getSystemUiVisibility();
+            decor.setSystemUiVisibility(night
+                    ? (flags & ~android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR)
+                    : (flags | android.view.View.SYSTEM_UI_FLAG_LIGHT_STATUS_BAR));
         }
 
         refresh.setOnClickListener(v -> load());
@@ -96,6 +103,18 @@ public class LogActivity extends Activity {
     protected void onResume() {
         super.onResume();
         load();
+    }
+
+    private void applyTheme() {
+        night = (getResources().getConfiguration().uiMode
+                & android.content.res.Configuration.UI_MODE_NIGHT_MASK)
+                == android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        C_BG = Color.parseColor(night ? "#0F172A" : "#F4F7FB");
+        C_CARD = Color.parseColor(night ? "#1E293B" : "#FFFFFF");
+        C_STROKE = Color.parseColor(night ? "#334155" : "#E6ECF3");
+        C_TEXT = Color.parseColor(night ? "#E2E8F0" : "#1F2937");
+        C_BTN_BG = Color.parseColor(night ? "#1E3A8A" : "#E8F0FE");
+        C_BTN_TEXT = Color.parseColor(night ? "#93C5FD" : "#1D4ED8");
     }
 
     private void load() {
@@ -151,8 +170,10 @@ public class LogActivity extends Activity {
         // 数据库/建表相关日志：trim 主服务启动时若拿不到 trim 库，handler 会加载失败但进程不退，
         // 之后所有服务都查不到表（登录必失败），这两处日志能直接定位
         String[] extra = {"usr/trim/logs/trim.log", "usr/trim/logs/triminit.log",
+                "usr/trim/logs/sysinfo_service.log", "usr/trim/logs/trim_app_center.log",
                 "var/log/fnpocket/trim.log", "var/log/fnpocket/triminit.log", "var/log/fnpocket/volume.log",
                 "var/log/fnpocket/account.log",
+                "usr/trim/nginx/logs/access.log",
                 "run/fnos-volume-semantics.log", "run/fnos-perm-access.log"};
         for (String rel : extra) {
             File ef = new File(getFilesDir(), "fnos/rootfs/" + rel);
@@ -208,8 +229,9 @@ public class LogActivity extends Activity {
                 File kf = new File(sdir, key + ".log");
                 if (!kf.isFile() || kf.length() == 0) continue;
                 sb.append("--- ").append(key).append(" ---\n");
-                int budget = key.equals("resmon_service") || key.equals("dbus")
-                        || key.equals("trim_app_center") ? 1800 : 6000;
+                int budget = key.equals("resmon_service") || key.equals("dbus") ? 1800
+                        : key.equals("trim_app_center") ? 12000
+                        : key.equals("bridge") ? 60000 : 6000;
                 sb.append(clipTail(tailFile(kf, budget * 2), budget));
                 if (!sb.toString().endsWith("\n")) sb.append("\n");
             }
@@ -633,13 +655,17 @@ public class LogActivity extends Activity {
         }
     }
 
-    private Button smallButton(String label) {
-        Button b = new Button(this);
+    private TextView smallButton(String label) {
+        TextView b = new TextView(this);
+        b.setClickable(true);
+        b.setGravity(Gravity.CENTER);
         b.setText(label);
-        b.setTextSize(13);
-        b.setTextColor(Color.parseColor("#1D4ED8"));
+        b.setTextSize(14);
+        b.setTextColor(C_TEXT);
+        b.setTypeface(Typeface.DEFAULT);
         b.setAllCaps(false);
-        b.setBackground(rounded(Color.parseColor("#E8F0FE"), dp(10)));
+        b.setPadding(dp(8), dp(12), dp(8), dp(12));
+        b.setBackground(rounded(C_CARD, dp(18)));
         return b;
     }
 

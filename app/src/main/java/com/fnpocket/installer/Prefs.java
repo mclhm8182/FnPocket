@@ -13,6 +13,7 @@ final class Prefs {
     private static final String KEY_GUIDE = "guide_done";
     private static final String KEY_DEVICE = "fn_device_name";
     private static final String KEY_STOREMB = "fn_store_mb";
+    private static final String KEY_KEEPALIVE = "fn_keepalive";
     private static final String CHARS = "abcdefghjkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789";
 
     private Prefs() {
@@ -44,6 +45,15 @@ final class Prefs {
 
     static void setStoreGb(Context ctx, int gb) {
         sp(ctx).edit().putInt(KEY_STOREMB, gb).apply();
+    }
+
+    /** 后台保活开关，默认开启；重装/更新 APK 后自动恢复，不用每次再点 */
+    static boolean keepAlive(Context ctx) {
+        return sp(ctx).getBoolean(KEY_KEEPALIVE, true);
+    }
+
+    static void setKeepAlive(Context ctx, boolean on) {
+        sp(ctx).edit().putBoolean(KEY_KEEPALIVE, on).apply();
     }
 
     /** 初始化向导里显示的设备名称，默认 FnPocket */

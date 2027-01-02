@@ -30,6 +30,10 @@ export FNOS_VOLUME_ALLOW_UNMOUNTED=1
 # 预加载顺序很重要：perm_access 先接住 trimfs magic faccessat，volume_semantics 管回收站/ACL，
 # libfnpocket-compat 最后兜底 PRoot 的 statx/access/mountinfo
 export LD_PRELOAD="/usr/lib/perm_access.so:/usr/lib/volume_semantics.so:/usr/lib/libfnpocket-compat.so"
+# 不再使用 /etc/ld.so.preload：全局注入会让容器内每个进程(bridge/nginx/curl)
+# 都加载两个 shim，PRoot 下每次权限/文件调用都被 ptrace 拦截，整体接口从
+# 秒级退化到 15 秒级。兼容层只通过上面的 LD_PRELOAD 给本脚本启动的服务注入。
+rm -f /etc/ld.so.preload
 log "compat runtime ready"
 
 # PostgreSQL 的 su/psql 不需要 fnOS 兼容层；NDK 版 compat 库在非 root uid 下会干扰它，
@@ -250,9 +254,11 @@ touch /etc/shadow /etc/group 2>/dev/null && log "touched /etc/shadow /etc/group 
 
 # 登记存储空间 1 到 fnOS 的 PostgreSQL（mount 表 + user_storage 授权）
 cat > /tmp/fnpocket-vol.sql <<'SQL'
+UPDATE public.mount SET uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' WHERE id = 1;
 INSERT INTO public.mount (id, uuid, comment)
 SELECT 1, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0', '存储空间1'
 WHERE NOT EXISTS (SELECT 1 FROM public.mount WHERE id = 1 OR uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0');
+UPDATE public.user_storage SET stor_uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0' WHERE uid = 1000;
 INSERT INTO public.user_storage (uid, stor_uuid)
 SELECT 1000, '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0'
 WHERE NOT EXISTS (SELECT 1 FROM public.user_storage WHERE uid = 1000 AND stor_uuid = '0f1e2d3c-4b5a-6978-8796-a5b4c3d2e1f0');
@@ -347,4 +353,28 @@ sleep 2
 sup nginx /usr/trim/nginx/sbin/nginx -c /usr/trim/nginx/conf/nginx.conf -g "daemon off;"
 sup startup /bin/bash -c "/usr/trim/bin/system_startup.sh; sleep 999999"
 log "boot done"
+# 侧载应用服务守护：扫描 /vol1/@appshare/*/fnpocket-run.sh 并按需拉起。
+# run.sh 以 exec 前台运行主程序，因此用 pid 文件判断是否存活，避免每轮重复拉起。
+( while true; do
+    for r in /vol1/@appshare/*/fnpocket-run.sh; do
+      [ -x "$r" ] || continue
+      name=$(basename "$(dirname "$r")")
+      pidf="/run/fnpocket/app-$name.pid"
+      if [ -r "$pidf" ] && kill -0 "$(cat "$pidf")" 2>/dev/null; then
+        continue
+      fi
+      # 应用自身崩溃时不要每 7 秒重启一次：那会持续吃掉 CPU/IO，
+      # 拖慢容器启动、WS 应答与桌面图标加载。每个应用最多每 300 秒重试。
+      stamp="/run/fnpocket/app-$name.last"
+      now=$(date +%s)
+      last=$(cat "$stamp" 2>/dev/null || echo 0)
+      if [ $((now - last)) -lt 300 ]; then continue; fi
+      echo "$now" > "$stamp"
+      nohup "$r" >> "$L/app-$name.log" 2>&1 &
+      echo $! > "$pidf"
+      log "sideload app $name started pid=$(cat "$pidf")"
+    done
+    sleep 5
+  done ) &
+
 while true; do sleep 60; done
