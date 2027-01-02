@@ -430,7 +430,11 @@ public class WebUiActivity extends Activity {
                 + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"]{width:96px!important;height:84px!important;padding-top:10px!important;gap:4px!important;}"
                 + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"] [class~=\"size-[52px]\"]{width:36px!important;height:36px!important;}"
                 + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"] [class~=\"!h-[52px]\"]{height:36px!important;width:36px!important;}"
-                + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"] [class~=\"max-w-[128px]\"]{font-size:11px!important;}';"
+                + "[class~=\"h-[120px]\"][class~=\"w-[144px]\"] [class~=\"max-w-[128px]\"]{font-size:11px!important;}"
+                // 右上角网速/CPU/运存条原本挂在 top-[17px] 再叠 6px padding,
+                // 落在 y=51; 贴到状态栏下缘(容器 y=28)避免压住下面的应用。
+                + "[class~=\"top-[17px]\"][class~=\"right-[14px]\"]{top:2px!important;}"
+                + "[class~=\"top-[17px]\"][class~=\"right-[14px]\"]>div{padding-top:0!important;}';"
                 + "}"
                 + "fitDoc(document);"
                 + "function fitFrames(){[].slice.call(document.querySelectorAll('iframe')).forEach(function(f){"
@@ -456,6 +460,16 @@ public class WebUiActivity extends Activity {
                 + "clampWindows();"
                 + "if(!window.__fnpocketFitObserver){window.__fnpocketFitObserver=new MutationObserver(fitFrames);"
                 + "window.__fnpocketFitObserver.observe(document.body,{childList:true,subtree:true});}"
+                // Semi Image 首次请求失败后不会自行重试(naturalWidth=0/opacity=0),
+                // 在手机弱负载下侧载应用图标常卡成白色占位; 本机 WebView 内补几次重试。
+                + "(function(){function fix(){var a=document.querySelectorAll('[data-desktop-item-id] img');"
+                + "for(var i=0;i<a.length;i++){var im=a[i];if(im.complete&&im.naturalWidth===0){"
+                + "var k=+(im.getAttribute('data-fnretry')||0);if(k<3){"
+                + "im.setAttribute('data-fnretry',k+1);"
+                + "var s=(im.getAttribute('data-src')||im.getAttribute('src')||'').split('?')[0];"
+                + "if(s){im.src=s+'?fnretry='+Date.now();}}}}}"
+                + "if(document.body){new MutationObserver(fix).observe(document.body,{childList:true,subtree:true});}"
+                + "var n=0;var iv=setInterval(function(){fix();if(++n>24)clearInterval(iv);},3000);setTimeout(fix,1500);})();"
                 + "})();";
         try {
             v.evaluateJavascript(js, null);

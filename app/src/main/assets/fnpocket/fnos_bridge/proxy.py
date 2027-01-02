@@ -557,7 +557,7 @@ class BridgeProxy:
             f'HTTP/1.1 {status} OK\r\n'
             f'Content-Type: {mime}\r\n'
             f'Content-Length: {len(body)}\r\n'
-            'Cache-Control: no-cache\r\n'
+            'Cache-Control: public, max-age=3600\r\n'
             'Connection: close\r\n\r\n'.encode() + body)
         await writer.drain()
         writer.close()
