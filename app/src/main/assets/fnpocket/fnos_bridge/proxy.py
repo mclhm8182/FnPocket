@@ -107,6 +107,43 @@ def _unchunk(raw: bytes, transfer: str) -> bytes:
     return bytes(out)
 
 
+async def _read_unix_reply(reader):
+    """Read exactly one HTTP response from an app UDS, without waiting for EOF.
+
+    fnOS app services normally close the socket, but under PRoot a slow handler
+    can keep it open; waiting for EOF made the bridge hit its 8s timeout and
+    hand the WebView an empty 502, so the app UI stayed on "加载中…".
+    """
+    buf = bytearray()
+    while b'\r\n\r\n' not in buf and len(buf) < 1024 * 1024:
+        chunk = await reader.read(65536)
+        if not chunk:
+            break
+        buf += chunk
+    sep = buf.find(b'\r\n\r\n')
+    if sep < 0:
+        return bytes(buf)
+    head = bytes(buf[:sep + 4])
+    body = bytearray(buf[sep + 4:])
+    m = re.search(rb'(?im)^content-length:\s*(\d+)', head)
+    if m:
+        need = int(m.group(1))
+        while len(body) < need:
+            chunk = await reader.read(min(65536, need - len(body)))
+            if not chunk:
+                break
+            body += chunk
+    elif re.search(rb'(?im)^transfer-encoding:\s*chunked', head):
+        while b'0\r\n\r\n' not in bytes(body)[-32:]:
+            chunk = await reader.read(65536)
+            if not chunk:
+                break
+            body += chunk
+    else:
+        body += await reader.read()
+    return head + bytes(body)
+
+
 class _Buf(io.BytesIO):
     """In-memory sink for HTTP bodies that the bridge needs to rewrite."""
     async def drain(self):
@@ -604,20 +641,29 @@ class BridgeProxy:
                                               'transfer-encoding', 'accept-encoding')]
                 hdrs += [('Host', 'localhost'), ('Connection', 'close'),
                          ('Content-Length', str(len(bio.getvalue())))]
+                timeout_reply = (b'HTTP/1.1 504 Gateway Timeout\r\n'
+                                 b'Content-Length: 0\r\nConnection: close\r\n\r\n')
+                reply = timeout_reply
                 try:
-                    ur, uw = await asyncio.open_unix_connection(sock)
+                    # App handlers take 2-10s on this device (PRoot + eMMC).
+                    # 8s was shorter than a normal /v/api/v1/sys/config call.
+                    ur, uw = await asyncio.wait_for(
+                        asyncio.open_unix_connection(sock), timeout=10)
                     uw.write(head.rendered(hdrs) + bio.getvalue())
                     await uw.drain()
                     try:
-                        reply = await asyncio.wait_for(ur.read(), timeout=8)
+                        reply = await asyncio.wait_for(_read_unix_reply(ur), timeout=30)
                     except asyncio.TimeoutError:
-                        reply = (b'HTTP/1.1 502 Bad Gateway\r\n'
-                                 b'Content-Length: 0\r\nConnection: close\r\n\r\n')
+                        pass
                     uw.close()
-                    writer.write(reply)
-                    await writer.drain()
+                except asyncio.TimeoutError:
+                    pass
                 except Exception as e:
                     self.log(f'app uds proxy {sock}: {e!r}')
+                    reply = (b'HTTP/1.1 502 Bad Gateway\r\n'
+                             b'Content-Length: 0\r\nConnection: close\r\n\r\n')
+                writer.write(reply)
+                await writer.drain()
                 return True
         if path == '/fnpocket-diag':
             args = urllib.parse.parse_qs(query)
