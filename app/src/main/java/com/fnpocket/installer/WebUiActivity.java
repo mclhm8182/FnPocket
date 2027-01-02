@@ -27,7 +27,7 @@ public class WebUiActivity extends Activity {
     private View offline;
     private android.widget.TextView offlineTitle;
     private android.widget.TextView offlineDetail;
-    private android.widget.Button retryBtn;
+    private android.widget.TextView retryBtn;
     private ProgressBar waitBar;
     private android.widget.TextView waitHint;
     private String currentUrl = "http://127.0.0.1:5666";
@@ -529,7 +529,7 @@ public class WebUiActivity extends Activity {
         card.setOrientation(android.widget.LinearLayout.VERTICAL);
         card.setGravity(android.view.Gravity.CENTER_HORIZONTAL);
         android.graphics.drawable.GradientDrawable cardBg = new android.graphics.drawable.GradientDrawable();
-        cardBg.setColor(Color.WHITE);
+        cardBg.setColor(C_CARD);
         cardBg.setCornerRadius(dp(20));
         card.setBackground(cardBg);
         card.setElevation(dp(2));
@@ -587,8 +587,7 @@ public class WebUiActivity extends Activity {
         waitHint.setGravity(android.view.Gravity.CENTER);
         card.addView(waitHint);
 
-        retryBtn = new android.widget.Button(this);
-        retryBtn.setText("重新启动");
+        retryBtn = linkButton("重新启动");
         retryBtn.setVisibility(View.GONE);
         retryBtn.setOnClickListener(v -> {
             waitedSec = 0;

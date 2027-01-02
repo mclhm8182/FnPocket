@@ -927,7 +927,7 @@ public class MainActivity extends Activity {
             TextView act = new TextView(this);
             act.setText("当前：" + c.actual);
             act.setTextSize(11);
-            act.setTextColor(Color.parseColor("#374151"));
+            act.setTextColor(SUB);
             act.setPadding(0, dp(1), 0, 0);
             body.addView(act, lp(MP, WC));
 
@@ -935,7 +935,7 @@ public class MainActivity extends Activity {
 
             if (i < checks.size() - 1) {
                 View sep = new View(this);
-                sep.setBackgroundColor(Color.parseColor("#F0F1F3"));
+                sep.setBackgroundColor(STROKE);
                 LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(MP, 1);
                 slp.topMargin = dp(8);
                 slp.leftMargin = dp(26);
