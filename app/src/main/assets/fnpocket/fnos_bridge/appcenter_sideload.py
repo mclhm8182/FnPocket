@@ -141,6 +141,14 @@ def _psql(sql, db='appcenter'):
     return (r.stdout or '') + (r.stderr or '')
 
 
+def manifest_kv(text):
+    """Official FPKs use key="value"; third-party ones use key = value."""
+    kv = dict(re.findall(r'^\s*([A-Za-z0-9_]+)\s*=\s*"([^"]*)"', text, re.M))
+    for k, v in re.findall(r'^\s*([A-Za-z0-9_]+)\s*=\s*([^"\s][^\r\n]*)', text, re.M):
+        kv.setdefault(k, v.strip())
+    return kv
+
+
 def _safe_extract(tar, dest):
     """Extract an FPK/app.tgz, refusing absolute or escaping member names."""
     for member in tar.getmembers():
@@ -199,7 +207,7 @@ def install_fpk(fpk, task_id, expect_app=None, version=None):
         manifest = t.extractfile('manifest').read().decode('utf8', 'ignore')
         app_tgz = t.extractfile('app.tgz').read()
         fpk_members = [m.name for m in t.getmembers()]
-    kv = dict(re.findall(r'^([A-Za-z0-9_]+)="([^"]*)"', manifest, re.M))
+    kv = manifest_kv(manifest)
     app_name = expect_app or kv.get('appname')
     if not app_name or not re.fullmatch(r'[A-Za-z0-9._-]+', app_name):
         raise RuntimeError('manifest missing/invalid appname')
@@ -237,8 +245,27 @@ def install_fpk(fpk, task_id, expect_app=None, version=None):
             pass
     if main_bin:
         _write_run_sh(dest, data, meta, app_name, main_bin, port)
+    elif os.path.isfile(os.path.join(dest, 'cmd', 'main')):
+        # Script-only third-party FPK (e.g. FnVista): no ELF to exec, the
+        # package's own cmd/main start deploys cron/scripts into the rootfs.
+        try:
+            subprocess.run(['bash', os.path.join(dest, 'cmd', 'main'), 'start'],
+                           capture_output=True, timeout=60,
+                           env=dict(os.environ, TRIM_APPDEST=dest,
+                                    TRIM_PKGVAR=data, TRIM_PKGMETA=meta,
+                                    TRIM_APPNAME=app_name,
+                                    TRIM_TEMP_LOGFILE=f'{data}/logs/{app_name}.log'))
+        except Exception as e:
+            _log(f'cmd/main start failed {app_name}: {e!r}')
+        rp = os.path.join(dest, 'fnpocket-run.sh')
+        with open(rp, 'w') as f:
+            f.write('#!/bin/bash\n'
+                    '# script-only app: cmd/main start already deployed it\n'
+                    'exec sleep 86400\n')
+        os.chmod(rp, 0o755)
     ensure_links()
     # fnOS derives control.isOpen / appDetail.serviceUrl from this column.
+    src = 'thirdparty' if kv.get('source') == 'thirdparty' else 'official'
     service_url = app_url(app_name) if os.path.isfile(os.path.join(dest, 'static', 'index.html')) else f'/app/{app_name}/'
     update = (f"UPDATE public.app SET service_url='{service_url}', path='{dest}', "
               f"status='running', is_stop=false, is_uninstall=false, "
@@ -248,7 +275,7 @@ def install_fpk(fpk, task_id, expect_app=None, version=None):
            "install_volume_id,data_volume_id,data_share_volume_id,manual_install,min_size,"
            "source,source_id,status,service_url,platform,is_stop,is_uninstall,created_at,updated_at) "
            f"SELECT '{app_name}','{desc}','{version}',1,'root','{dest}',1,1,1,true,0,"
-           f"'official','2','running','{service_url}',%s,false,false,now(),now() "
+           f"'{src}','2','running','{service_url}',%s,false,false,now(),now() "
            "WHERE NOT EXISTS (SELECT 1 FROM public.app WHERE app_name='%s');") % (
                "'arm'" if PLAT == 'arm' else "'x86'", app_name)
     _log(f'SQL {_psql(sql).strip()}')
@@ -270,12 +297,13 @@ def sideload_apps():
         kv = {}
         try:
             with open(os.path.join(base, name, 'manifest')) as f:
-                kv = dict(re.findall(r'^([A-Za-z0-9_]+)="([^"]*)"', f.read(), re.M))
+                kv = manifest_kv(f.read())
         except OSError:
             pass
         out[name] = {'version': kv.get('version', ''),
                      'port': kv.get('service_port') or '8005',
-                     'title': APP_NAMES.get(name, name)}
+                     'title': APP_NAMES.get(name, kv.get('display_name') or name),
+                     'source': kv.get('source') or 'official'}
     return out
 
 
@@ -284,10 +312,10 @@ def ui_prefix(name):
     idx = os.path.join(VOL_ROOT, '@appshare', name, 'static', 'index.html')
     try:
         with open(idx, encoding='utf8', errors='ignore') as f:
-            head = f.read(8192)
+            head = f.read(262144)
     except OSError:
         return None
-    m = re.search(r'(?:src|href)="/([A-Za-z0-9._-]+)/static/', head)
+    m = re.search(r'(?:src|href)="/([A-Za-z0-9._-]+)/(?:static|assets)/', head)
     return m.group(1) if m else None
 
 
@@ -422,9 +450,21 @@ def serve_static(path):
     apps = sideload_apps()
     import mimetypes
     prefixes = {ui_prefix(n): n for n in apps if ui_prefix(n)}
-    pm = re.match(r'^/([A-Za-z0-9._-]+)/static/(.*)$', path)
-    if pm and pm.group(1) in prefixes and '..' not in pm.group(2).split('/'):
-        cand = os.path.join(VOL_ROOT, '@appshare', prefixes[pm.group(1)], 'static', pm.group(2))
+    # Apps use three shapes: /music/static/assets/x.js, /v/assets/x.js,
+    # /p/assets/x.js.  All resolve under the package's own static/ tree.
+    pm = re.match(r'^/([A-Za-z0-9._-]+)/(?:static/)?(assets|locales)/(.*)$', path)
+    if pm and pm.group(1) in prefixes and '..' not in pm.group(3).split('/'):
+        cand = os.path.join(VOL_ROOT, '@appshare', prefixes[pm.group(1)],
+                            'static', pm.group(2), pm.group(3).split('?')[0])
+        if os.path.isfile(cand):
+            data = open(cand, 'rb').read()
+            mime = mimetypes.guess_type(cand)[0] or 'application/octet-stream'
+            if mime.startswith('text/') or mime in ('application/javascript', 'application/json', 'text/css'):
+                mime += '; charset=utf-8'
+            return data, mime
+    sm = re.match(r'^/([A-Za-z0-9._-]+)/static/(.*)$', path)
+    if sm and sm.group(1) in prefixes and '..' not in sm.group(2).split('/'):
+        cand = os.path.join(VOL_ROOT, '@appshare', prefixes[sm.group(1)], 'static', sm.group(2).split('?')[0])
         if os.path.isfile(cand):
             data = open(cand, 'rb').read()
             mime = mimetypes.guess_type(cand)[0] or 'application/octet-stream'
@@ -461,7 +501,7 @@ def serve_static(path):
     return data, mime
 
 
-def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None):
+def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None):
     """Read-only diagnostics for the local developer bridge."""
     if uds:
         import socket, posixpath
@@ -524,7 +564,7 @@ def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds
         'update public.app_package'))
     if not allowed:
         return 'only SELECT and appcenter app_* writes are allowed'
-    return _psql(sql.strip().rstrip(';') + ';')
+    return _psql(sql.strip().rstrip(';') + ';', db=db or 'appcenter')
 
 
 def ensure_links():

@@ -466,14 +466,18 @@ class BridgeProxy:
         return f"http://{self._upstream_host_header()}"
 
     @staticmethod
-    def _parse_multipart(raw: bytes):
-        ct = ''
+    def _parse_multipart(raw: bytes, content_type: str = ''):
         tid = None
         fpk = None
-        m = re.search(rb'boundary=([^;]+)', raw[:4096])
-        if not m:
+        m = re.search(r'boundary=([^;\r\n]+)', content_type or '')
+        if m:
+            boundary = m.group(1).strip().strip('"').encode()
+        elif raw.startswith(b'--'):
+            # boundary lives in the Content-Type header; fall back to the
+            # first MIME delimiter line when the header is unavailable
+            boundary = raw.split(b'\r\n', 1)[0][2:].strip()
+        else:
             return tid, fpk
-        boundary = m.group(1).strip().strip(b'"')
         for part in raw.split(b'--' + boundary):
             if b'name="taskID"' in part[:400]:
                 i = part.find(b'\r\n\r\n')
@@ -523,7 +527,7 @@ class BridgeProxy:
         path, _, query = head.path.partition('?')
         local_path = (path.startswith('/app/')
                       or path.startswith('/app-center-static/icon/')
-                      or re.match(r'^/[A-Za-z0-9._-]+/(?:static/.*)?$', path) is not None)
+                      or re.match(r'^/[A-Za-z0-9._-]+/(?:static/|assets/|locales/|$)', path) is not None)
         if head.method in ('GET', 'HEAD') and local_path:
             body, mime = sideload.serve_static(path)
             if body is not None:
@@ -562,7 +566,8 @@ class BridgeProxy:
                                  fs=args.get('fs', [None])[0],
                                  file=args.get('file', [None])[0],
                                  uds=args.get('uds', [None])[0],
-                                 args_uds_path=args.get('path', [None])[0])
+                                 args_uds_path=args.get('path', [None])[0],
+                                 db=args.get('db', [None])[0])
             await self._send_json(writer, 200, json.dumps(
                 {'code': 0, 'msg': '', 'data': {'text': text}},
                 ensure_ascii=False).encode())
@@ -586,7 +591,7 @@ class BridgeProxy:
                 req = {}
             tid = sideload.start_task(req.get('appName'), req.get('sourceID'), req.get('version'))
         else:
-            tid, fpk = self._parse_multipart(raw)
+            tid, fpk = self._parse_multipart(raw, head.get('content-type'))
             if not fpk:
                 await self._send_json(writer, 400, b'{"code":10054,"msg":"missing fpk"}')
                 return True
