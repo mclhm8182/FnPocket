@@ -20,6 +20,8 @@ import threading
 
 _INSTALL_LOCK = threading.Lock()
 _ENTRY_BACKFILL = [False]
+_UI_PREFIX_CACHE = {}
+_APPS_CACHE = {'t': 0.0, 'v': {}}
 import time
 
 API = 'https://aps.fnnas.com/api/v1'
@@ -286,12 +288,22 @@ def install_fpk(fpk, task_id, expect_app=None, version=None):
 
 
 def sideload_apps():
-    """Apps installed by this bridge (recognised by fnpocket-run.sh)."""
+    """Apps installed by this bridge (recognised by fnpocket-run.sh).
+
+    Cached briefly: every HTTP/WS request goes through here, and doing
+    directory scans plus multi-hundred-KB reads under PRoot stalls the
+    asyncio loop (hundreds of CLOSE_WAIT sockets on 5666).
+    """
+    now = time.time()
+    if _APPS_CACHE['v'] and now - _APPS_CACHE['t'] < 10:
+        return _APPS_CACHE['v']
     base = f'{VOL_ROOT}/@appshare'
     out = {}
     try:
         names = os.listdir(base)
     except OSError:
+        _APPS_CACHE['t'] = now
+        _APPS_CACHE['v'] = out
         return out
     for name in names:
         if not os.path.isfile(os.path.join(base, name, 'fnpocket-run.sh')):
@@ -306,19 +318,25 @@ def sideload_apps():
                      'port': kv.get('service_port') or '8005',
                      'title': APP_NAMES.get(name, kv.get('display_name') or name),
                      'source': kv.get('source') or 'official'}
+    _APPS_CACHE['t'] = now
+    _APPS_CACHE['v'] = out
     return out
 
 
 def ui_prefix(name):
     """Real URL prefix the app's own index.html asks for (e.g. /music/)."""
+    if name in _UI_PREFIX_CACHE:
+        return _UI_PREFIX_CACHE[name]
     idx = os.path.join(VOL_ROOT, '@appshare', name, 'static', 'index.html')
     try:
         with open(idx, encoding='utf8', errors='ignore') as f:
             head = f.read(262144)
     except OSError:
+        _UI_PREFIX_CACHE[name] = None
         return None
     m = re.search(r'(?:src|href)="/([A-Za-z0-9._-]+)/(?:static|assets)/', head)
-    return m.group(1) if m else None
+    _UI_PREFIX_CACHE[name] = m.group(1) if m else None
+    return _UI_PREFIX_CACHE[name]
 
 
 def app_url(name):
@@ -327,8 +345,8 @@ def app_url(name):
 
 def _entry_for(name, info):
     return {
-        'entryKey': f'entry:fnpocket:{name}', 'source': 'built-in',
-        'appName': name, 'appType': 'built-in', 'appID': name,
+        'entryKey': f'entry:fnpocket:{name}', 'source': 'appcenter',
+        'appName': name, 'appType': 'third-party', 'appID': name,
         'entryName': name, 'title': info['title'],
         'icon': f'/app-center-static/icon/{name}/icon_256.png',
         'type': 'iframe',
