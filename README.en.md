@@ -26,14 +26,14 @@ FnPocket runs fnOS on an Android phone as a NAS inside an app. Install a few-hun
 
 | Screenshot | What it shows |
 | --- | --- |
-| <img src="docs/screenshots/45-apk-main-installing.png" width="240"> | **Main screen (app)** — unpacking the system files (1.5 GiB written), fnOS account (random password, copyable), storage slider and permissions |
-| <img src="docs/screenshots/43-apk-device-check-requirements.png" width="220"> | **Device check expanded (app)** — processor, system version, kernel, memory and storage, each with its requirement and current value |
+| <img src="docs/screenshots/47-apk-main-v0.7.275.png" width="240"> | **Main screen (app, v0.7.275)** — fnOS account (random password, copyable), storage slider and permissions; version, check-for-updates and repo link at the bottom |
+| <img src="docs/screenshots/48-apk-device-check-v0.7.275.png" width="220"> | **Device check expanded (app, v0.7.275)** — processor, system version, kernel, memory, storage, battery and runtime, each with its requirement and current value |
 | <img src="docs/screenshots/46-fnos-desktop-phone.png" width="300"> | **fnOS desktop (on the phone)** — the desktop you land on after install, with the status bar and resource bar |
 | <img src="docs/screenshots/26-fnos-storage.png" width="420"> | **Storage (in the container)** — the volume size is the 8 GB picked on the slider |
 | <img src="docs/screenshots/27-fnos-files.png" width="420"> | **File manager (in the container)** — with the phone's photos and downloads mounted under Phone storage |
 | <img src="docs/screenshots/28-fnos-phone-files.png" width="420"> | **Phone storage (in the container)** — the phone's photos and downloads folder right inside the file manager |
 
-Screenshots come from the dev setup (official rootfs under qemu) and the real phone's app UI, to show the shape of things; what actually works on hardware today is the status table below. More in [docs/screenshots](docs/screenshots).
+The first two screenshots show the current v0.7.275 app UI in an Android emulator; the rest come from the real phone's app UI and the dev setup (official rootfs under qemu). What actually works on hardware today is the status table below. More in [docs/screenshots](docs/screenshots).
 
 ## What it can do
 
