@@ -469,6 +469,20 @@ public class WebUiActivity extends Activity {
                 + "var s=(im.getAttribute('data-src')||im.getAttribute('src')||'').split('?')[0];"
                 + "if(s){im.src=s+'?fnretry='+Date.now();}}}}}"
                 + "if(document.body){new MutationObserver(fix).observe(document.body,{childList:true,subtree:true});}"
+                // 安装完成前端不会重拉 getEntryList, 桌面图标不自动出现(要手动刷新)。
+                // 轮询已安装列表, 变多时克隆现有格子补进桌面网格, 不刷新整页。
+                + "(function(){var last=-1;function add(list){var all=document.querySelectorAll('[data-desktop-item-id]');"
+                + "if(!all.length)return;var grid=all[0].parentElement,tpl=all[0];"
+                + "list.forEach(function(it){var id='entry:fnpocket:'+it[0];"
+                + "if(grid.querySelector('[data-desktop-item-id=\"'+id+'\"]'))return;"
+                + "var c=tpl.cloneNode(true);c.setAttribute('data-desktop-item-id',id);"
+                + "c.querySelectorAll('img').forEach(function(im){im.src='/app-center-static/icon/'+it[0]+'/icon_256.png?size=256';"
+                + "im.setAttribute('alt',it[1]);im.style.opacity='1';});"
+                + "var t=[...c.querySelectorAll('*')].filter(function(x){return x.children.length===0&&x.getAttribute('class')&&x.getAttribute('class').indexOf('line-clamp')>=0;})[0];"
+                + "if(t)t.textContent=it[1];grid.appendChild(c);});}"
+                + "setInterval(function(){fetch('/app-center/v1/app/installed?language=zh-CN').then(function(r){return r.json()}).then(function(d){"
+                + "var a=(d.data&&d.data.list||[]).map(function(x){return [x.appName,x.name]});"
+                + "if(last>=0&&a.length>last)add(a);last=a.length;}).catch(function(){});},3000);})();"
                 + "var n=0;var iv=setInterval(function(){fix();if(++n>24)clearInterval(iv);},3000);setTimeout(fix,1500);})();"
                 + "})();";
         try {
