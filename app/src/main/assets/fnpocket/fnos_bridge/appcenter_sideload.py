@@ -205,12 +205,11 @@ def _write_run_sh(dest, data, meta, app_name, main_bin, port):
         f'--static={dest} --trim-appname={app_name} --trim-username=admin '
         f'--log-dir={data}/logs"',
         'fi',
-        'if [ -n "$APP_USER" ] && [ "$APP_USER" != root ] && command -v setpriv >/dev/null 2>&1; then',
-        '  UID_N=$(id -u "$APP_USER" 2>/dev/null); GID_N=$(id -g "$APP_USER" 2>/dev/null)',
-        '  if [ -n "$UID_N" ]; then',
-        '    exec setpriv --reuid "$UID_N" --regid "$GID_N" --clear-groups env $CMD 2>&1',
-        '  fi',
-        'fi',
+        # Official fnOS launches app services as root: the binary creates its
+        # /var/run/<app>.sock then chowns it to root:www-data.  Running it under
+        # setpriv (the app account) makes that chown fail with EPERM and the
+        # service aborts with "failed to start Unix Socket server", so every
+        # app API returns 502 and the web UI stays on "加载中…".
         'exec env $CMD 2>&1',
     ]
     with open(rp, 'w') as f:
@@ -795,7 +794,7 @@ def app_account(name):
 
 
 def rewrite_run_scripts():
-    """Refresh fnpocket-run.sh for apps installed before the setpriv change."""
+    """Refresh fnpocket-run.sh for apps installed with an older start script."""
     for name, info in sideload_apps().items():
         dest = f'{VOL_ROOT}/@appshare/{name}'
         main_bin = None
