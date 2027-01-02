@@ -173,6 +173,9 @@ def _write_run_sh(dest, data, meta, app_name, main_bin, port):
     """
     logf = f'{data}/logs/{app_name}.log'
     rp = os.path.join(dest, 'fnpocket-run.sh')
+    # fnOS starts each app under config/privilege.username so the AppUsers
+    # account and its POSIX ACL grants actually apply.  Resolve the account
+    # lazily (accounts are created by ensure_app_auth after install).
     lines = [
         '#!/bin/bash',
         f'export TRIM_APPDEST="{dest}"',
@@ -188,17 +191,26 @@ def _write_run_sh(dest, data, meta, app_name, main_bin, port):
         'export PROFILES_ACTIVE=prod',
         f'cd "{dest}"',
         f'mkdir -p "{data}/logs" "{data}/etc" "{meta}"',
+        f'APP_USER=$(python3 -c "import json;print(json.load(open(\'{dest}/config/privilege\')).get(\'username\') or \'\')" 2>/dev/null)',
+        f'chown -R "$APP_USER":AppUsers "{data}" "{meta}" 2>/dev/null || true',
         'if [ -f cmd/config ]; then',
         '  . cmd/config',
-        '  exec env ${BIN} 2>&1',
+        '  CMD="$BIN"',
         'elif [ -f cmd/service-setup ]; then',
         '  . cmd/service-setup',
-        '  exec env ${SERVICE_COMMAND[0]} 2>&1',
+        '  CMD="${SERVICE_COMMAND[0]}"',
         'else',
-        f'  exec "{main_bin}" --port={port} --root="{data}" --meta="{meta}" '
-        f'--static="{dest}" --trim-appname={app_name} --trim-username=admin '
-        f'--log-dir="{data}/logs" 2>&1',
+        f'  CMD="{main_bin} --port={port} --root={data} --meta={meta} '
+        f'--static={dest} --trim-appname={app_name} --trim-username=admin '
+        f'--log-dir={data}/logs"',
         'fi',
+        'if [ -n "$APP_USER" ] && [ "$APP_USER" != root ] && command -v setpriv >/dev/null 2>&1; then',
+        '  UID_N=$(id -u "$APP_USER" 2>/dev/null); GID_N=$(id -g "$APP_USER" 2>/dev/null)',
+        '  if [ -n "$UID_N" ]; then',
+        '    exec setpriv --reuid "$UID_N" --regid "$GID_N" --clear-groups env $CMD 2>&1',
+        '  fi',
+        'fi',
+        'exec env $CMD 2>&1',
     ]
     with open(rp, 'w') as f:
         f.write('\n'.join(lines) + '\n')
@@ -363,6 +375,8 @@ def patch_entry_response(method, response):
     if apps and not _ENTRY_BACKFILL[0]:
         _ENTRY_BACKFILL[0] = True
         ensure_entries()
+        ensure_app_auth()
+        rewrite_run_scripts()
     if not apps or response.get('result') != 'succ':
         return None
     data = response.get('data')
@@ -539,6 +553,9 @@ def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds
         allowed = {
             'nginx': '/usr/trim/nginx/conf/nginx.conf',
             'sac': '/usr/trim/etc/sac.conf',
+            'passwd': '/etc/passwd',
+            'group': '/etc/group',
+            'preload': '/etc/ld.so.preload',
         }
         if read not in allowed:
             return 'read not allowed'
@@ -672,6 +689,113 @@ def ensure_entries():
             register_entries(name, info['title'], app_url(name))
         except Exception as e:
             _log(f'entries failed {name}: {e!r}')
+
+
+def app_account(name):
+    """Create the dedicated fnOS app account (primary group AppUsers=901)
+    and the /var/apps/<name>/{manifest,config,target} layout the official
+    installer leaves behind.  Returns (username, uid) or None.
+    """
+    base = f'{VOL_ROOT}/@appshare/{name}'
+    root = f'/var/apps/{name}'
+    try:
+        os.makedirs(root, exist_ok=True)
+        for item in ('manifest', 'config', 'cmd', 'wizard'):
+            src = os.path.join(base, item)
+            dst = os.path.join(root, item)
+            if os.path.exists(src) and not os.path.lexists(dst):
+                os.symlink(src, dst)
+        if not os.path.lexists(os.path.join(root, 'target')):
+            os.symlink(base, os.path.join(root, 'target'))
+        with open(os.path.join(base, 'config', 'privilege')) as f:
+            user = json.load(f).get('username')
+        if not user or user == 'root':
+            return None
+        with open('/etc/passwd') as f:
+            lines = f.read().splitlines()
+        used = {int(x.split(':')[2]) for x in lines
+                if len(x.split(':')) > 2 and x.split(':')[2].isdigit()}
+        for line in lines:
+            parts = line.split(':')
+            if parts and parts[0] == user and len(parts) > 2:
+                return user, int(parts[2])
+        uid = next(u for u in range(9000, 9900) if u not in used)
+        # AppUsers is pre-created in the fnOS rootfs; fall back to 100 if absent.
+        gid = 901
+        try:
+            with open('/etc/group') as f:
+                for line in f:
+                    p = line.split(':')
+                    if p and p[0] == 'AppUsers' and len(p) > 2:
+                        gid = int(p[2])
+        except OSError:
+            pass
+        with open('/etc/passwd', 'a') as f:
+            f.write(f'{user}:x:{uid}:{gid}::/var/apps/{name}:/usr/sbin/nologin\n')
+        _log(f'app_account created {user} uid={uid} gid={gid}')
+        return user, uid
+    except (OSError, ValueError, StopIteration) as e:
+        _log(f'app_account failed {name}: {e!r}')
+        return None
+
+
+def rewrite_run_scripts():
+    """Refresh fnpocket-run.sh for apps installed before the setpriv change."""
+    for name, info in sideload_apps().items():
+        dest = f'{VOL_ROOT}/@appshare/{name}'
+        main_bin = None
+        try:
+            names = sorted(os.listdir(dest))
+        except OSError:
+            continue
+        for fn in names:
+            fp = os.path.join(dest, fn)
+            if not os.path.isfile(fp):
+                continue
+            try:
+                with open(fp, 'rb') as f:
+                    if f.read(4) == b'\x7fELF':
+                        main_bin = fp
+                        break
+            except OSError:
+                pass
+        if not main_bin:
+            continue
+        try:
+            _write_run_sh(dest, f'{VOL_ROOT}/@appdata/{name}',
+                          f'{VOL_ROOT}/@appmeta/{name}', name,
+                          main_bin, info['port'])
+        except OSError as e:
+            _log(f'run_sh rewrite failed {name}: {e!r}')
+
+
+def ensure_app_auth():
+    """Register the app's directory grant like fnOS's own 应用权限 page.
+
+    fnOS-Container's access_sync.grants() reads authorization_path joined to
+    app_authorization_path (type='appuser', perm 0/4/6) and turns it into
+    POSIX ACLs for the app's dedicated account.  Without these rows the
+    installed apps cannot traverse /vol1 to reach any media directory.
+    """
+    path = f'{VOL_ROOT}/1000/手机存储'
+    for name in sideload_apps():
+        account = app_account(name)
+        if not account:
+            continue
+        user, uid = account
+        sql = (
+            "INSERT INTO public.authorization_path (path,user_group_id,perm,"
+            "trimacl_perm,type,created_at,updated_at) "
+            f"SELECT '{path}',{uid},6,0,'appuser',now(),now() "
+            f"WHERE NOT EXISTS (SELECT 1 FROM public.authorization_path "
+            f"WHERE path='{path}' AND user_group_id={uid} AND type='appuser');"
+            "INSERT INTO public.app_authorization_path (app_id,path,created_at,updated_at) "
+            f"SELECT id,'{path}',now(),now() FROM public.app WHERE app_name='{name}' "
+            f"AND NOT EXISTS (SELECT 1 FROM public.app_authorization_path p "
+            f"WHERE p.path='{path}' AND p.app_id=(SELECT id FROM public.app "
+            f"WHERE app_name='{name}'));"
+        )
+        _log(f'app_auth {name} {user} uid={uid}: {_psql(sql).strip()}')
 
 
 def start_task(app_name, source_id, version, task_id=None, fpk=None):

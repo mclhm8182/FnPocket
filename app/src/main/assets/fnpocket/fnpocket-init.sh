@@ -30,6 +30,9 @@ export FNOS_VOLUME_ALLOW_UNMOUNTED=1
 # 预加载顺序很重要：perm_access 先接住 trimfs magic faccessat，volume_semantics 管回收站/ACL，
 # libfnpocket-compat 最后兜底 PRoot 的 statx/access/mountinfo
 export LD_PRELOAD="/usr/lib/perm_access.so:/usr/lib/volume_semantics.so:/usr/lib/libfnpocket-compat.so"
+# 应用中心拉起的子应用会清空 LD_PRELOAD 环境变量；写 /etc/ld.so.preload
+# 让兼容层对容器内所有进程（含应用进程）自动生效。
+printf '%s\n' /usr/lib/perm_access.so /usr/lib/volume_semantics.so > /etc/ld.so.preload
 log "compat runtime ready"
 
 # PostgreSQL 的 su/psql 不需要 fnOS 兼容层；NDK 版 compat 库在非 root uid 下会干扰它，
