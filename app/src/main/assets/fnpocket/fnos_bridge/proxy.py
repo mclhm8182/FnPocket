@@ -695,8 +695,7 @@ class BridgeProxy:
             no_body = head.method == "HEAD" or status in (204, 304) or 100 <= status < 200
             req_path, _, _ = head.path.partition('?')
             rewrite = (status == 200 and not no_body and req_path in (
-                '/app-center/v1/app/installed', '/app-center/v1/app/detail',
-                '/app-center/v1/app/list'))
+                '/app-center/v1/app/installed', '/app-center/v1/app/detail'))
             if rewrite:
                 buf = _Buf()
                 if "chunked" in transfer or response.get("content-length"):

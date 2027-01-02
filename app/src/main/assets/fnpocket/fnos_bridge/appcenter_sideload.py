@@ -452,6 +452,8 @@ def patch_appcenter_http(path, raw):
                                 'url': app_url(name), 'title': it.get('name') or name}
         det = it.get('appDetail')
         if isinstance(det, dict) and not det.get('serviceUrl'):
+            # Keep this relative: an absolute URL makes the mobile client
+            # treat the page as a cloud app detail and fail to load it.
             det['serviceUrl'] = app_url(name)
         changed = True
     if not changed:
