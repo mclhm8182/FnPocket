@@ -511,23 +511,37 @@ public class MainActivity extends Activity {
         verText.setTextSize(14);
         verText.setTypeface(Typeface.DEFAULT);
         verText.setTextColor(TEXT);
+        verText.setGravity(Gravity.START | Gravity.CENTER_VERTICAL);
         footInfo.addView(verText, new LinearLayout.LayoutParams(0, WC, 1f));
+
+        TextView upd = new TextView(this);
+        upd.setText("检测更新");
+        upd.setTextSize(14);
+        upd.setTypeface(Typeface.DEFAULT);
+        upd.setTextColor(TEXT);
+        upd.setPadding(dp(10), dp(6), dp(10), dp(6));
+        upd.setGravity(Gravity.CENTER);
+        upd.setClickable(true);
+        upd.setOnClickListener(v -> checkUpdate());
+        footInfo.addView(upd, new LinearLayout.LayoutParams(0, WC, 1f));
 
         String repoUrl = "https://github.com/mclhm8182/FnPocket";
         LinearLayout repo = new LinearLayout(this);
         repo.setOrientation(LinearLayout.HORIZONTAL);
-        repo.setGravity(Gravity.CENTER_VERTICAL);
-        repo.setPadding(dp(10), dp(6), dp(2), dp(6));
+        repo.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
+        repo.setPadding(dp(4), dp(6), 0, dp(6));
         android.widget.ImageView ghIcon = new android.widget.ImageView(this);
         ghIcon.setImageResource(R.drawable.ic_github);
         ghIcon.setColorFilter(TEXT);
-        repo.addView(ghIcon, lp(WC, WC));
+        ghIcon.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        repo.addView(ghIcon, lp(dp(18), dp(18)));
         TextView repoLink = new TextView(this);
         repoLink.setText("GitHub 仓库");
         repoLink.setTextSize(14);
         repoLink.setTypeface(Typeface.DEFAULT);
         repoLink.setTextColor(TEXT);
-        repoLink.setPadding(dp(6), 0, 0, 0);
+        repoLink.setSingleLine(true);
+        repoLink.setPadding(dp(4), 0, 0, 0);
         repo.addView(repoLink, lp(WC, WC));
         repo.setOnClickListener(v -> {
             try {
@@ -535,7 +549,7 @@ public class MainActivity extends Activity {
             } catch (Exception ignored) {
             }
         });
-        footInfo.addView(repo, lp(WC, WC));
+        footInfo.addView(repo, new LinearLayout.LayoutParams(0, WC, 1f));
 
         btnMain.setOnClickListener(v -> startInstall(null));
         btnLocal.setOnClickListener(v -> pickLocalPackage());
@@ -547,6 +561,73 @@ public class MainActivity extends Activity {
             ui.postDelayed(this::refreshPermRows, 800);
         }
         runProbe();
+    }
+
+    private static final String RELEASES_URL = "https://github.com/mclhm8182/FnPocket/releases";
+
+    private void openReleases() {
+        try {
+            startActivity(new Intent(Intent.ACTION_VIEW, Uri.parse(RELEASES_URL)));
+        } catch (Exception ignored) {
+        }
+    }
+
+    /** 版本比较：只比较数字段，tag 允许带 v 前缀。 */
+    private static boolean isNewer(String remote, String local) {
+        String r = remote.replaceFirst("^v", "");
+        if (r.equals(local)) return false;
+        try {
+            String[] a = r.split("\\."), b = local.split("\\.");
+            for (int i = 0; i < Math.min(a.length, b.length); i++) {
+                int x = Integer.parseInt(a[i].replaceAll("\\D", ""));
+                int y = Integer.parseInt(b[i].replaceAll("\\D", ""));
+                if (x != y) return x > y;
+            }
+            return a.length > b.length;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** GitHub API 在国内手机上常连不上：失败就打开 Releases 页，避免点了没反应。 */
+    private void checkUpdate() {
+        Toast.makeText(this, "正在检查更新…", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            String tag = null;
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(
+                        "https://api.github.com/repos/mclhm8182/FnPocket/releases/latest").openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(6000);
+                c.setRequestProperty("Accept", "application/vnd.github+json");
+                c.setRequestProperty("User-Agent", "FnPocket/" + BuildConfig.VERSION_NAME);
+                java.io.InputStream in = c.getInputStream();
+                java.io.ByteArrayOutputStream bo = new java.io.ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) > 0) bo.write(buf, 0, n);
+                in.close();
+                c.disconnect();
+                tag = new org.json.JSONObject(bo.toString("UTF-8")).optString("tag_name", "");
+            } catch (Exception ignored) {
+            }
+            final String latest = tag;
+            runOnUiThread(() -> {
+                if (latest == null || latest.isEmpty()) {
+                    Toast.makeText(this, "无法连接更新服务，已打开下载页", Toast.LENGTH_SHORT).show();
+                    openReleases();
+                } else if (isNewer(latest, BuildConfig.VERSION_NAME)) {
+                    new AlertDialog.Builder(this)
+                            .setTitle("发现新版本")
+                            .setMessage("当前 " + BuildConfig.VERSION_NAME + "，最新 " + latest)
+                            .setPositiveButton("前往下载", (d, w) -> openReleases())
+                            .setNegativeButton("稍后", null)
+                            .show();
+                } else {
+                    Toast.makeText(this, "已是最新版本", Toast.LENGTH_SHORT).show();
+                }
+            });
+        }).start();
     }
 
     @Override
