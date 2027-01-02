@@ -569,10 +569,33 @@ class BridgeProxy:
                                  args_uds_path=args.get('path', [None])[0],
                                  db=args.get('db', [None])[0],
                                  kick=args.get('kick', [None])[0],
-                                 read=args.get('read', [None])[0])
+                                 read=args.get('read', [None])[0],
+                                 strings=args.get('strings', [None])[0],
+                                 match=args.get('match', [None])[0])
             await self._send_json(writer, 200, json.dumps(
                 {'code': 0, 'msg': '', 'data': {'text': text}},
                 ensure_ascii=False).encode())
+            return True
+        if path == '/app-center/v1/uninstall/start':
+            bio = _Buf()
+            await read_http_body(reader, bio, head)
+            try:
+                req = json.loads(bio.getvalue() or b'{}')
+            except ValueError:
+                req = {}
+            sideload.uninstall_app(req.get('appName', ''))
+            await self._send_json(writer, 200, json.dumps(
+                {'code': 0, 'msg': '', 'data': {'status': 'success'}},
+                ensure_ascii=False).encode())
+            return True
+        if path == '/app-center/v1/uninstall/info':
+            a = urllib.parse.parse_qs(query)
+            name = a.get('appName', [''])[0]
+            info = {'appName': name, 'name': name,
+                    'wizardInfo': {'deleteData': False, 'wizard': []},
+                    'canUninstall': True}
+            await self._send_json(writer, 200, json.dumps(
+                {'code': 0, 'msg': '', 'data': info}, ensure_ascii=False).encode())
             return True
         if path == '/app-center/v1/install/info':
             # The Go installer tries to reach the cloud store for wizardInfo
@@ -703,6 +726,30 @@ class BridgeProxy:
             writer.write(response.rendered(out_headers))
             await writer.drain()
             sink = writer
+            if req_path.startswith('/app-center/v1/uninstall/'):
+                diag = _Buf()
+                try:
+                    if "chunked" in transfer or response.get("content-length"):
+                        await read_http_body(up_reader, diag, response)
+                    else:
+                        await stream_until_eof(up_reader, diag)
+                    raw = _unchunk(diag.getvalue(), transfer)
+                    try:
+                        import gzip
+                        raw = gzip.decompress(raw)
+                    except Exception:
+                        pass
+                    with open('/var/log/fnpocket/uninstall_api.log', 'a') as lf:
+                        lf.write(head.method + ' ' + head.path + ' -> ' + raw[:1500].decode('utf8', 'replace') + '\n')
+                    out_headers = [h for h in out_headers
+                                   if h[0].lower() not in ("content-length", "transfer-encoding", "content-encoding")]
+                    out_headers.append(("Content-Length", str(len(raw))))
+                    writer.write(response.rendered(out_headers))
+                    writer.write(raw)
+                    await writer.drain()
+                    return
+                except Exception as e:
+                    self.log(f'uninstall diag failed: {e!r}')
             if self.verbose and "com.trim.app" in head.get("user-agent").lower():
                 sink = _TeeWriter(writer, self.log, head.path)
             if no_body:

@@ -121,14 +121,14 @@ def fetch_fpk(app_name, version=None):
     key = hashlib.sha256(material.encode()).digest()
     p = subprocess.run(['openssl', 'enc', '-d', '-aes-256-cfb',
                         '-K', key.hex(), '-iv', key[:16].hex()],
-                       input=ct, capture_output=True, timeout=60)
+                       input=ct, capture_output=True, timeout=300)
     pt = p.stdout
     if pt[257:263] != b'ustar\x00':
         raise RuntimeError('decrypted payload is not ustar')
     if not pt.endswith(b'\x00' * 1024):
         pt += b'\x00' * ((512 - (len(pt) % 512)) % 512) + b'\x00' * 1024
     buf = io.BytesIO()
-    with gzip.GzipFile(filename='', mtime=0, fileobj=buf) as gz:
+    with gzip.GzipFile(filename='', mode='wb', mtime=0, fileobj=buf) as gz:
         gz.write(pt)
     return buf.getvalue(), version or info['lastVersion']
 
@@ -217,7 +217,7 @@ def _write_run_sh(dest, data, meta, app_name, main_bin, port):
     os.chmod(rp, 0o755)
 
 
-def install_fpk(fpk, task_id, expect_app=None, version=None):
+def install_fpk(fpk, task_id, expect_app=None, version=None, manual=False):
     with tarfile.open(fileobj=io.BytesIO(fpk), mode='r:gz') as t:
         manifest = t.extractfile('manifest').read().decode('utf8', 'ignore')
         app_tgz = t.extractfile('app.tgz').read()
@@ -289,12 +289,14 @@ def install_fpk(fpk, task_id, expect_app=None, version=None):
            "INSERT INTO public.app (app_name,name,version,version_id,install_type,path,"
            "install_volume_id,data_volume_id,data_share_volume_id,manual_install,min_size,"
            "source,source_id,status,service_url,platform,is_stop,is_uninstall,created_at,updated_at) "
-           f"SELECT '{app_name}','{desc}','{version}',1,'root','{dest}',1,1,1,true,0,"
+           f"SELECT '{app_name}','{desc}','{version}',1,'root','{dest}',1,1,1,{str(manual).lower()},0,"
            f"'{src}','2','running','{service_url}',%s,false,false,now(),now() "
            "WHERE NOT EXISTS (SELECT 1 FROM public.app WHERE app_name='%s');") % (
                "'arm'" if PLAT == 'arm' else "'x86'", app_name)
     _log(f'SQL {_psql(sql).strip()}')
     register_entries(app_name, desc, service_url)
+    ensure_app_auth()
+    rewrite_run_scripts()
     _log(f'installed {app_name} port={port} cmd={"cmd/config" if "cmd/config" in fpk_members else "cmd/service-setup" if "cmd/service-setup" in fpk_members else "fallback"} url={service_url}')
     return {'appName': app_name, 'name': desc, 'version': version}
 
@@ -546,9 +548,32 @@ def serve_static(path):
     return data, mime
 
 
-def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None, kick=None, read=None):
+def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None, kick=None, read=None, strings=None, match=None):
     """Read-only diagnostics for the local developer bridge."""
+    if strings:
+        allowed = {
+            'accountsrv': '/usr/trim/bin/accountsrv',
+            'trim': '/usr/trim/bin/trim',
+            'appcenter': '/usr/trim/bin/trim_app_center',
+            'sac': '/usr/trim/bin/trim_sac',
+            'gateway': '/usr/trim/bin/trim_open_gateway',
+        }
+        if strings not in allowed:
+            return 'strings not allowed'
+        try:
+            with open(allowed[strings], 'rb') as f:
+                data = f.read()
+            out = []
+            for m in re.finditer(rb'[ -~]{6,}', data):
+                t = m.group().decode('ascii', 'ignore')
+                if not match or match.lower() in t.lower():
+                    out.append(t[:400])
+            uniq = list(dict.fromkeys(out))
+            return '\n'.join(uniq[-250:])
+        except OSError as e:
+            return str(e)
     if read:
+        # read-only inspection of a few known config files inside the rootfs    if read:
         # read-only inspection of a few known config files inside the rootfs
         allowed = {
             'nginx': '/usr/trim/nginx/conf/nginx.conf',
@@ -798,6 +823,42 @@ def ensure_app_auth():
         _log(f'app_auth {name} {user} uid={uid}: {_psql(sql).strip()}')
 
 
+def uninstall_app(name):
+    """Local equivalent of the native uninstaller for bridge-installed apps.
+
+    The Go installer cannot stop or remove PRoot-side services here, so the
+    client's 卸载 button used to fail with 网络异常.  Remove our supervisor
+    entry and every registration row; install_fpk() rebuilds them on reinstall.
+    """
+    if not re.fullmatch(r'[A-Za-z0-9._-]+', name or ''):
+        return 'invalid app name'
+    dest = f'{VOL_ROOT}/@appshare/{name}'
+    run = os.path.join(dest, 'fnpocket-run.sh')
+    pidf = f'/run/fnpocket/app-{name}.pid'
+    try:
+        with open(pidf) as f:
+            pid = int(f.read().strip())
+        os.kill(pid, 15)
+    except (OSError, ValueError):
+        pass
+    for p in (run, pidf):
+        try:
+            os.remove(p)
+        except OSError:
+            pass
+    path = f'{VOL_ROOT}/1000/手机存储'
+    sql = (
+        f"DELETE FROM public.app_shortcut WHERE app_id IN (SELECT id FROM public.app WHERE app_name='{name}');"
+        f"DELETE FROM public.app_open WHERE app_id IN (SELECT id FROM public.app WHERE app_name='{name}');"
+        f"DELETE FROM public.app_service WHERE service_name='{name}';"
+        f"DELETE FROM public.app_authorization_path WHERE app_id IN (SELECT id FROM public.app WHERE app_name='{name}');"
+        f"DELETE FROM public.app_package WHERE app_name='{name}';"
+        f"DELETE FROM public.app WHERE app_name='{name}';"
+    )
+    _log(f'uninstall {name}: {_psql(sql).strip()}')
+    return 'ok'
+
+
 def start_task(app_name, source_id, version, task_id=None, fpk=None):
     tid = task_id or ('local_' + str(int(time.time() * 1000)))
     _save_state(tid, code=0, msg='', status=1, message='running', progress=0,
@@ -817,7 +878,7 @@ def start_task(app_name, source_id, version, task_id=None, fpk=None):
             if payload is None:
                 _log(f'fetch {app_name} {ver}')
                 payload, ver = fetch_fpk(app_name, ver)
-            info = install_fpk(payload, tid, expect_app=app_name, version=ver)
+            info = install_fpk(payload, tid, expect_app=app_name, version=ver, manual=(fpk is not None))
             _save_state(tid, code=0, msg='', status=2, message='success',
                         progress=100, packageType='local', packageSourceType='cloud',
                         path='', appName=info['appName'], version=info['version'],
