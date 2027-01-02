@@ -205,6 +205,13 @@ def _write_run_sh(dest, data, meta, app_name, main_bin, port):
         f'--static={dest} --trim-appname={app_name} --trim-username=admin '
         f'--log-dir={data}/logs"',
         'fi',
+        # cmd/service-setup defines service_postinst/check_dir which creates
+        # the app's db/index/meta-data directories and moves *.db into place.
+        # fnOS calls it during install; our sideload only sourced the file,
+        # so trim.photos panicked with "unable to open database file".
+        'if declare -F service_postinst >/dev/null 2>&1; then',
+        '  service_postinst >/dev/null 2>&1 || true',
+        'fi',
         # Official fnOS launches app services as root: the binary creates its
         # /var/run/<app>.sock then chowns it to root:www-data.  Running it under
         # setpriv (the app account) makes that chown fail with EPERM and the
