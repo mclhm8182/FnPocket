@@ -41,6 +41,8 @@ from .protocol import (
 from .providers import BridgeState, ProviderRegistry
 from . import appcenter_sideload as sideload
 
+_LITE = (os.path.exists('/var/log/fnpocket/bridge_lite')
+         or os.path.exists('/sdcard/Download/FnPocket/bridge_lite'))
 _CACHEABLE = ('/app-center/v1/app/list', '/app-center/v1/app/installed',
              '/app-center/v2/config/base-data', '/app-center/v1/sysconfig')
 _CACHE_DIR = '/var/log/fnpocket/httpcache'
@@ -577,6 +579,8 @@ class BridgeProxy:
 
     async def _try_sideload(self, reader, writer, head: HttpHead) -> bool:
         """Handle app-center download/upload/status locally on PRoot directory volumes."""
+        if _LITE:
+            return False
         path, _, query = head.path.partition('?')
         local_path = (path.startswith('/app/')
                       or path.startswith('/app-center-static/icon/')
@@ -628,7 +632,8 @@ class BridgeProxy:
                                  kick=args.get('kick', [None])[0],
                                  read=args.get('read', [None])[0],
                                  strings=args.get('strings', [None])[0],
-                                 match=args.get('match', [None])[0])
+                                 match=args.get('match', [None])[0],
+                                 lite=args.get('lite', [None])[0])
             await self._send_json(writer, 200, json.dumps(
                 {'code': 0, 'msg': '', 'data': {'text': text}},
                 ensure_ascii=False).encode())
@@ -763,7 +768,7 @@ class BridgeProxy:
             transfer = response.get("transfer-encoding").lower()
             no_body = head.method == "HEAD" or status in (204, 304) or 100 <= status < 200
             req_path, _, _ = head.path.partition('?')
-            rewrite = (status == 200 and not no_body and req_path in (
+            rewrite = (not _LITE and status == 200 and not no_body and req_path in (
                 '/app-center/v1/app/installed', '/app-center/v1/app/detail'))
             if rewrite:
                 buf = _Buf()
@@ -791,7 +796,7 @@ class BridgeProxy:
                 writer.write(body)
                 await writer.drain()
                 return
-            if req_path in _CACHEABLE and status == 200 and not no_body:
+            if not _LITE and req_path in _CACHEABLE and status == 200 and not no_body:
                 buf = _Buf()
                 if "chunked" in transfer or response.get("content-length"):
                     await read_http_body(up_reader, buf, response)
@@ -1167,7 +1172,7 @@ class BridgeProxy:
                         info["done"] = True
                     else:
                         pending.pop(key, None)
-            if method and method.startswith("appcgi.sac.entry.v1."):
+            if not _LITE and method and method.startswith("appcgi.sac.entry.v1."):
                 try:
                     with open('/var/log/fnpocket/ws_methods.log', 'a') as mf:
                         mf.write(method + '\n')

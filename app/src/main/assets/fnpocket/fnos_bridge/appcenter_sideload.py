@@ -566,8 +566,20 @@ def serve_static(path):
     return memo(data, mime)
 
 
-def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None, kick=None, read=None, strings=None, match=None):
+def diag(sql=None, log=False, apps=False, fs=None, file=None, uds=None, args_uds_path=None, db=None, kick=None, read=None, strings=None, match=None, lite=None):
     """Read-only diagnostics for the local developer bridge."""
+    if lite is not None:
+        fp = '/var/log/fnpocket/bridge_lite'
+        try:
+            if lite == '1':
+                with open(fp, 'w') as f:
+                    f.write('1')
+                return 'lite on (restart container to apply)'
+            import os as _os
+            _os.remove(fp)
+            return 'lite off (restart container to apply)'
+        except OSError as e:
+            return str(e)
     if strings:
         allowed = {
             'accountsrv': '/usr/trim/bin/accountsrv',
